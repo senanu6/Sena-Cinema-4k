@@ -1,0 +1,6 @@
+{
+  "name": "SenaStream3",
+  "description": "Cinema-grade Android TV IPTV player with instant channel zapping, interactive EPG timeline guide, 4-way Multi-View, VOD & Series catalog, M3U/Xtream Codes support, and real-time stream diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
