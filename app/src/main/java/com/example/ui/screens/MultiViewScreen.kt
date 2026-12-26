@@ -417,8 +417,8 @@ private fun MultiViewTile(
         modifier = modifier
             .clip(shape)
             .border(
-                width = if (isAudioActive) 2.5.dp else 1.dp,
-                color = if (isAudioActive) ElectricCyan else ObsidianBorder,
+                width = if (isAudioActive) 1.5.dp else 1.dp,
+                color = if (isAudioActive) Color(0xFF10B981).copy(alpha = 0.6f) else ObsidianBorder,
                 shape = shape,
             )
             .background(ObsidianCard)

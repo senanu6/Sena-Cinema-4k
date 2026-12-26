@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +17,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -34,8 +34,9 @@ import com.example.ui.theme.ObsidianBorder
 
 /**
  * Signature 10-foot Android TV focus modifier:
- * - Animated spring lift when D-pad focuses the card
- * - Crisp electric cyan focus border & glow halo
+ * - Single focus target (clickable owns focus; no duplicate focusable())
+ * - Animated spring lift, glow halo, and crisp cyan border ONLY while focused
+ * - Requests focus on click/tap so any previously highlighted button immediately clears
  * - Handles both touch clicks and D-pad Center / Enter key activation
  */
 fun Modifier.tvFocusable(
@@ -45,23 +46,33 @@ fun Modifier.tvFocusable(
     borderWidth: Dp = 2.dp,
     focusColor: Color = ElectricCyan,
     idleBorderColor: Color = ObsidianBorder.copy(alpha = 0.6f),
-    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    focusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
+    val localRequester = remember { FocusRequester() }
+    val effectiveRequester = focusRequester ?: localRequester
+
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusScale else 1f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f),
         label = "tv_focus_scale",
     )
+    // Only the actively focused button displays the bright cyan highlight border & glow.
+    // Inactive selected buttons keep a subtle neutral outline so two buttons never look highlighted at once.
     val activeBorder = when {
         isFocused -> focusColor
-        selected -> focusColor.copy(alpha = 0.75f)
+        selected -> ObsidianBorder
         else -> idleBorderColor
     }
-    val activeWidth = if (isFocused) borderWidth else if (selected) 1.5.dp else 1.dp
+    val activeWidth = if (isFocused) borderWidth else 1.dp
     val interactionSource = remember { MutableInteractionSource() }
+
+    val activate: () -> Unit = {
+        runCatching { effectiveRequester.requestFocus() }
+        onClick()
+    }
 
     this
         .scale(scale)
@@ -74,16 +85,11 @@ fun Modifier.tvFocusable(
         )
         .clip(shape)
         .border(width = activeWidth, color = activeBorder, shape = shape)
-        .then(
-            if (focusRequester != null) {
-                Modifier.focusRequester(focusRequester)
-            } else {
-                Modifier
-            }
-        )
+        .focusRequester(effectiveRequester)
         .onFocusChanged {
-            isFocused = it.isFocused
-            if (it.isFocused) {
+            val focusedNow = it.isFocused
+            isFocused = focusedNow
+            if (focusedNow) {
                 onFocused?.invoke()
             }
         }
@@ -91,7 +97,7 @@ fun Modifier.tvFocusable(
             if (event.type == KeyEventType.KeyUp &&
                 (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
             ) {
-                onClick()
+                activate()
                 true
             } else {
                 false
@@ -100,9 +106,8 @@ fun Modifier.tvFocusable(
         .clickable(
             interactionSource = interactionSource,
             indication = androidx.compose.material3.ripple(color = focusColor.copy(alpha = 0.35f)),
-            onClick = onClick,
+            onClick = activate,
         )
-        .focusable()
 }
 
 @Composable

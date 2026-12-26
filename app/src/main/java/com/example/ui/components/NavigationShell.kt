@@ -41,10 +41,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -154,21 +159,27 @@ fun SenaSideNavRail(
 
         SenaDestination.entries.forEach { dest ->
             val selected = current == dest
+            var isFocused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("nav_${dest.route}")
+                    .onFocusChanged { isFocused = it.hasFocus }
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         selected = selected,
                         focusScale = 1.02f,
-                        idleBorderColor = if (selected) ElectricCyan.copy(alpha = 0.45f) else Color.Transparent,
+                        idleBorderColor = Color.Transparent,
                         focusRequester = itemFocusRequesters[dest],
                         onClick = { onSelect(dest) },
                     )
                     .background(
-                        if (selected) ElectricCyanGlow else Color.Transparent,
+                        when {
+                            isFocused -> ElectricCyanGlow
+                            selected -> Color(0xFF151C2B)
+                            else -> Color.Transparent
+                        },
                         RoundedCornerShape(12.dp),
                     )
                     .padding(horizontal = 12.dp),
@@ -229,11 +240,13 @@ fun SenaCompactBottomBar(
     ) {
         SenaDestination.entries.filter { it.showOnCompactBar }.forEach { dest ->
             val selected = current == dest
+            var isFocused by remember { mutableStateOf(false) }
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .height(52.dp)
                     .testTag("bottom_nav_${dest.route}")
+                    .onFocusChanged { isFocused = it.hasFocus }
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         selected = selected,
@@ -243,7 +256,11 @@ fun SenaCompactBottomBar(
                         onClick = { onSelect(dest) },
                     )
                     .background(
-                        if (selected) ElectricCyanGlow else Color.Transparent,
+                        when {
+                            isFocused -> ElectricCyanGlow
+                            selected -> Color(0xFF151C2B)
+                            else -> Color.Transparent
+                        },
                         RoundedCornerShape(12.dp),
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
