@@ -88,20 +88,32 @@ fun VodCatalogScreen(
     initialSelectedItem: VodItemEntity? = null,
     onClearInitialSelection: () -> Unit = {},
     restoreFocusTrigger: Int = 0,
+    initialCategory: String? = null,
+    initialSortBy: String? = null,
+    initialVodId: Long? = null,
+    onCategoryChanged: (String) -> Unit = {},
+    onSortChanged: (String) -> Unit = {},
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val categories = remember(items) {
         listOf("All", "Watchlist") + items.map { it.category }.distinct().sorted()
     }
-    var selectedCategory by rememberSaveable { mutableStateOf("All") }
-    var sortBy by rememberSaveable { mutableStateOf("Rating") }
+    var selectedCategory by rememberSaveable(initialCategory) {
+        mutableStateOf(initialCategory?.takeIf { it.isNotBlank() } ?: "All")
+    }
+    var sortBy by rememberSaveable(initialSortBy) {
+        mutableStateOf(initialSortBy?.takeIf { it.isNotBlank() } ?: "Rating")
+    }
     var detailItem by remember(initialSelectedItem) { mutableStateOf(initialSelectedItem) }
-    var lastSelectedVodId by remember { mutableStateOf<Long?>(initialSelectedItem?.id) }
+    var lastSelectedVodId by remember(initialSelectedItem?.id, initialVodId) {
+        mutableStateOf(initialSelectedItem?.id ?: initialVodId)
+    }
     val posterRequesters = remember { mutableStateMapOf<Long, FocusRequester>() }
 
     LaunchedEffect(restoreFocusTrigger, detailItem) {
         if (detailItem == null) {
-            val targetId = lastSelectedVodId ?: return@LaunchedEffect
+            val targetId = lastSelectedVodId ?: initialVodId ?: return@LaunchedEffect
             kotlinx.coroutines.delay(60)
             runCatching { posterRequesters[targetId]?.requestFocus() }
         }
@@ -146,7 +158,10 @@ fun VodCatalogScreen(
                             .tvFocusable(
                                 shape = RoundedCornerShape(10.dp),
                                 selected = selected,
-                                onClick = { sortBy = option },
+                                onClick = {
+                                    sortBy = option
+                                    onSortChanged(option)
+                                },
                             )
                             .background(if (selected) ElectricCyanGlow else ObsidianCard, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp),
@@ -171,7 +186,10 @@ fun VodCatalogScreen(
                         .tvFocusable(
                             shape = RoundedCornerShape(24.dp),
                             selected = selected,
-                            onClick = { selectedCategory = cat },
+                            onClick = {
+                                selectedCategory = cat
+                                onCategoryChanged(cat)
+                            },
                         )
                         .background(if (selected) ElectricCyanGlow else ObsidianCard, RoundedCornerShape(24.dp))
                         .padding(horizontal = 16.dp),
@@ -200,6 +218,7 @@ fun VodCatalogScreen(
                     onFocused = { lastSelectedVodId = item.id },
                     onClick = {
                         lastSelectedVodId = item.id
+                        onCommandSelected("vod_${item.id}")
                         detailItem = item
                     },
                     modifier = Modifier.fillMaxWidth(),

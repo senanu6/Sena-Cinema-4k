@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.data.local.ChannelDao
 import com.example.data.local.ChannelEntity
 import com.example.data.local.CredentialCipher
@@ -294,6 +295,12 @@ class IptvRepository(
         }
     }
 
+    data class EpgImportResult(
+        val programCount: Int,
+        val channelCount: Int,
+        val sourceName: String,
+    )
+
     suspend fun syncEpgFromUrl(epgUrl: String, userAgent: String = "SenaStream3/3.0"): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -307,10 +314,50 @@ class IptvRepository(
                     XmltvParser.parse(body.byteStream())
                 }
                 if (programs.isEmpty()) error("No upcoming programs found in XMLTV source")
-                epgDao.insertAll(programs)
+                replaceEpgProgramsForChannels(programs)
                 programs.size
             }
         }
+
+    suspend fun importLocalEpgXmlFile(uri: Uri): Result<EpgImportResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sourceName = queryDisplayName(uri) ?: "EPG.xml"
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: error("Unable to open selected EPG file")
+                val programs = inputStream.use { XmltvParser.parse(it) }
+                if (programs.isEmpty()) {
+                    error("No current or upcoming programs found in $sourceName")
+                }
+                val channelCount = replaceEpgProgramsForChannels(programs)
+                EpgImportResult(
+                    programCount = programs.size,
+                    channelCount = channelCount,
+                    sourceName = sourceName,
+                )
+            }
+        }
+
+    private suspend fun replaceEpgProgramsForChannels(programs: List<EpgProgramEntity>): Int {
+        val channelIds = programs.map { it.epgChannelId }.distinct()
+        channelIds.chunked(500).forEach { chunk ->
+            epgDao.deleteForChannels(chunk)
+        }
+        epgDao.insertAll(programs)
+        return channelIds.size
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+    }.getOrNull()
 
     suspend fun refreshPlaylist(playlist: PlaylistEntity): Result<String> = withContext(Dispatchers.IO) {
         when (playlist.type) {

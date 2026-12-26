@@ -98,13 +98,18 @@ fun LiveTvScreen(
     onOpenNumberPad: () -> Unit,
     isMediaActive: Boolean = true,
     restoreFocusTrigger: Int = 0,
+    initialCategory: String? = null,
+    onCategoryChanged: (String) -> Unit = {},
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val categories = remember(channels) {
         val dynamic = channels.map { it.groupTitle }.distinct().sorted()
         listOf("All", "Favorites", "Recent") + dynamic
     }
-    var selectedCategory by rememberSaveable { mutableStateOf("All") }
+    var selectedCategory by rememberSaveable(initialCategory) {
+        mutableStateOf(initialCategory?.takeIf { it.isNotBlank() } ?: "All")
+    }
     var previewMuted by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(StreamDiagnostics()) }
     val channelListState = rememberLazyListState()
@@ -185,7 +190,10 @@ fun LiveTvScreen(
                                     selected = selected,
                                     focusScale = 1.02f,
                                     idleBorderColor = Color.Transparent,
-                                    onClick = { selectedCategory = category },
+                                    onClick = {
+                                        selectedCategory = category
+                                        onCategoryChanged(category)
+                                    },
                                 )
                                 .background(
                                     if (selected) ElectricCyanGlow else Color.Transparent,
@@ -231,6 +239,7 @@ fun LiveTvScreen(
                             onFocused = { lastFocusedChannelId = ch.id },
                             onSelect = {
                                 lastFocusedChannelId = ch.id
+                                onCommandSelected("ch_${ch.id}")
                                 if (activeChannel?.id == ch.id) {
                                     onOpenFullscreen(ch)
                                 } else {
@@ -370,7 +379,10 @@ fun LiveTvScreen(
                                 .tvFocusable(
                                     shape = RoundedCornerShape(24.dp),
                                     selected = selected,
-                                    onClick = { selectedCategory = category },
+                                    onClick = {
+                                        selectedCategory = category
+                                        onCategoryChanged(category)
+                                    },
                                 )
                                 .background(
                                     if (selected) ElectricCyanGlow else ObsidianCard,
@@ -404,6 +416,7 @@ fun LiveTvScreen(
                             onFocused = { lastFocusedChannelId = ch.id },
                             onSelect = {
                                 lastFocusedChannelId = ch.id
+                                onCommandSelected("ch_${ch.id}")
                                 onSelectChannel(ch.id)
                             },
                             onToggleFavorite = { onToggleFavorite(ch) },

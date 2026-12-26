@@ -28,6 +28,20 @@ data class PlayerPreferences(
     val hasParentalPin: Boolean = false,
 )
 
+data class LastSelectionState(
+    val destinationRoute: String = "home",
+    val focusZone: String = FocusZone.NAV,
+    val lastChannelId: Long? = null,
+    val commandKeys: Map<String, String> = emptyMap(),
+) {
+    fun commandFor(route: String): String? = commandKeys[route]
+}
+
+object FocusZone {
+    const val NAV = "NAV"
+    const val CONTENT = "CONTENT"
+}
+
 class SettingsPreferences(private val context: Context) {
     private object Keys {
         val ASPECT_MODE = stringPreferencesKey("aspect_mode")
@@ -39,7 +53,31 @@ class SettingsPreferences(private val context: Context) {
         val PARENTAL_ENABLED = booleanPreferencesKey("parental_enabled")
         val PARENTAL_PIN_HASH = stringPreferencesKey("parental_pin_hash")
         val PARENTAL_PIN_SALT = stringPreferencesKey("parental_pin_salt")
+
+        // Persisted cursor / last-selected command memory
+        val LAST_DESTINATION_ROUTE = stringPreferencesKey("last_destination_route")
+        val LAST_FOCUS_ZONE = stringPreferencesKey("last_focus_zone")
+        val LAST_CHANNEL_ID = stringPreferencesKey("last_channel_id")
+
+        fun commandKey(slot: String) = stringPreferencesKey("last_cmd_$slot")
     }
+
+    private val trackedCommandSlots = listOf(
+        "home",
+        "live",
+        "live_category",
+        "guide",
+        "multiview",
+        "movies",
+        "movies_category",
+        "movies_sort",
+        "series",
+        "series_category",
+        "series_sort",
+        "search",
+        "search_filter",
+        "settings",
+    )
 
     val preferencesFlow: Flow<PlayerPreferences> = context.senaDataStore.data.map { prefs ->
         PlayerPreferences(
@@ -52,6 +90,49 @@ class SettingsPreferences(private val context: Context) {
             parentalEnabled = prefs[Keys.PARENTAL_ENABLED] ?: false,
             hasParentalPin = !prefs[Keys.PARENTAL_PIN_HASH].isNullOrEmpty(),
         )
+    }
+
+    val lastSelectionFlow: Flow<LastSelectionState> = context.senaDataStore.data.map { prefs ->
+        val commands = buildMap {
+            for (slot in trackedCommandSlots) {
+                prefs[Keys.commandKey(slot)]?.let { value ->
+                    if (value.isNotEmpty()) put(slot, value)
+                }
+            }
+        }
+        LastSelectionState(
+            destinationRoute = prefs[Keys.LAST_DESTINATION_ROUTE] ?: "home",
+            focusZone = prefs[Keys.LAST_FOCUS_ZONE] ?: FocusZone.NAV,
+            lastChannelId = prefs[Keys.LAST_CHANNEL_ID]?.toLongOrNull(),
+            commandKeys = commands,
+        )
+    }
+
+    suspend fun saveLastDestination(route: String, focusZone: String) {
+        context.senaDataStore.edit {
+            it[Keys.LAST_DESTINATION_ROUTE] = route
+            it[Keys.LAST_FOCUS_ZONE] = focusZone
+        }
+    }
+
+    suspend fun saveLastFocusZone(focusZone: String) {
+        context.senaDataStore.edit {
+            it[Keys.LAST_FOCUS_ZONE] = focusZone
+        }
+    }
+
+    suspend fun saveLastCommand(slot: String, commandKey: String, destinationRoute: String? = null, focusZone: String? = null) {
+        context.senaDataStore.edit {
+            it[Keys.commandKey(slot)] = commandKey
+            if (destinationRoute != null) it[Keys.LAST_DESTINATION_ROUTE] = destinationRoute
+            if (focusZone != null) it[Keys.LAST_FOCUS_ZONE] = focusZone
+        }
+    }
+
+    suspend fun saveLastChannelId(channelId: Long) {
+        context.senaDataStore.edit {
+            it[Keys.LAST_CHANNEL_ID] = channelId.toString()
+        }
     }
 
     suspend fun setAspectMode(mode: String) {

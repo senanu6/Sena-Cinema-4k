@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -24,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -79,9 +83,22 @@ fun EpgGuideScreen(
     preferences: PlayerPreferences,
     onWatchChannel: (ChannelEntity) -> Unit,
     onToggleReminder: (EpgProgramEntity, ChannelEntity) -> Unit,
+    onImportLocalEpgXml: ((Uri) -> Unit)? = null,
     restoreFocusTrigger: Int = 0,
+    initialCommandKey: String? = null,
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val epgXmlMimeTypes = remember {
+        arrayOf("text/xml", "application/xml", "application/gzip", "application/x-gzip", "*/*")
+    }
+    val epgFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportLocalEpgXml?.invoke(uri)
+        }
+    }
     val nowMs = System.currentTimeMillis()
     val halfHourMs = 30 * 60_000L
     val windowStartMs = remember { (nowMs / halfHourMs) * halfHourMs - 60 * 60_000L }
@@ -91,8 +108,9 @@ fun EpgGuideScreen(
     val channelColWidth = 172.dp
     val horizontalScroll = rememberScrollState()
 
-    var selectedPair by remember(channels, epgByChannel) {
-        val ch = channels.firstOrNull()
+    var selectedPair by remember(channels, epgByChannel, initialCommandKey) {
+        val savedChId = initialCommandKey?.removePrefix("epg_ch_")?.toLongOrNull()
+        val ch = savedChId?.let { id -> channels.firstOrNull { it.id == id } } ?: channels.firstOrNull()
         val prog = ch?.let { epgByChannel[it.epgChannelId]?.firstOrNull { p -> nowMs in p.startEpochMs..p.endEpochMs } ?: epgByChannel[it.epgChannelId]?.firstOrNull() }
         mutableStateOf(if (ch != null && prog != null) ch to prog else null)
     }
@@ -161,6 +179,18 @@ fun EpgGuideScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onImportLocalEpgXml != null) {
+                        androidx.compose.material3.IconButton(
+                            onClick = { epgFilePicker.launch(epgXmlMimeTypes) },
+                            modifier = Modifier.testTag("epg_load_xml_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileOpen,
+                                contentDescription = "Load EPG XML file",
+                                tint = ElectricCyan,
+                            )
+                        }
+                    }
                     OutlinedButton(
                         onClick = { onToggleReminder(prog, ch) },
                         shape = RoundedCornerShape(10.dp),
@@ -199,7 +229,26 @@ fun EpgGuideScreen(
                     text = "TV Guide • Select a program to inspect details",
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
+                    modifier = Modifier.weight(1f),
                 )
+                if (onImportLocalEpgXml != null) {
+                    OutlinedButton(
+                        onClick = { epgFilePicker.launch(epgXmlMimeTypes) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("epg_load_xml_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileOpen,
+                            contentDescription = "Load EPG XML file",
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Load .xml", color = ElectricCyan)
+                    }
+                }
             }
         }
 
@@ -334,7 +383,10 @@ fun EpgGuideScreen(
                                                     idleBorderColor = if (isNow) ElectricCyan.copy(alpha = 0.4f) else ObsidianBorder,
                                                     focusRequester = progRequesters.getOrPut(prog.id) { FocusRequester() },
                                                     onFocused = { selectedPair = ch to prog },
-                                                    onClick = { selectedPair = ch to prog },
+                                                    onClick = {
+                                                        selectedPair = ch to prog
+                                                        onCommandSelected("epg_ch_${ch.id}")
+                                                    },
                                                 )
                                                 .background(
                                                     when {

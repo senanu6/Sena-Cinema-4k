@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ChannelEntity
 import com.example.data.local.EpgProgramEntity
+import com.example.data.local.FocusZone
+import com.example.data.local.LastSelectionState
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.ReminderEntity
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +61,9 @@ class SenaStreamViewModel(
 
     val preferences: StateFlow<PlayerPreferences> = settingsPrefs.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerPreferences())
+
+    val lastSelection: StateFlow<LastSelectionState?> = settingsPrefs.lastSelectionFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val watchHistory: StateFlow<List<WatchHistoryEntity>> = repository.watchHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -152,6 +158,10 @@ class SenaStreamViewModel(
             repository.ensureDemoSeeded()
         }
         viewModelScope.launch {
+            val saved = runCatching { settingsPrefs.lastSelectionFlow.first() }.getOrNull()
+            if (saved?.lastChannelId != null && _selectedChannelId.value == null) {
+                _selectedChannelId.value = saved.lastChannelId
+            }
             channels.collect { list ->
                 if (list.isNotEmpty()) {
                     if (_selectedChannelId.value == null || list.none { it.id == _selectedChannelId.value }) {
@@ -169,13 +179,36 @@ class SenaStreamViewModel(
     fun observeEpisodes(seriesId: Long): Flow<List<SeriesEpisodeEntity>> =
         repository.observeEpisodes(seriesId)
 
+    fun saveLastDestination(route: String, focusZone: String = FocusZone.NAV) {
+        viewModelScope.launch { settingsPrefs.saveLastDestination(route, focusZone) }
+    }
+
+    fun saveLastFocusZone(focusZone: String) {
+        viewModelScope.launch { settingsPrefs.saveLastFocusZone(focusZone) }
+    }
+
+    fun saveLastCommand(
+        slot: String,
+        commandKey: String,
+        destinationRoute: String? = null,
+        focusZone: String? = FocusZone.CONTENT,
+    ) {
+        viewModelScope.launch {
+            settingsPrefs.saveLastCommand(slot, commandKey, destinationRoute, focusZone)
+        }
+    }
+
     fun selectChannel(channelId: Long) {
         _selectedChannelId.value = channelId
+        viewModelScope.launch { settingsPrefs.saveLastChannelId(channelId) }
     }
 
     fun openChannelFullscreen(channel: ChannelEntity) {
         _selectedChannelId.value = channel.id
-        viewModelScope.launch { repository.markChannelWatched(channel.id) }
+        viewModelScope.launch {
+            repository.markChannelWatched(channel.id)
+            settingsPrefs.saveLastChannelId(channel.id)
+        }
         val nowProg = findCurrentProgram(channel.epgChannelId)
         _fullscreenRequest.value = FullscreenMediaRequest(
             streamUrl = channel.streamUrl,
@@ -202,7 +235,9 @@ class SenaStreamViewModel(
         if (list.isEmpty()) return
         val idx = list.indexOfFirst { it.id == _selectedChannelId.value }
         val nextIdx = if (idx < 0) 0 else (idx + delta + list.size) % list.size
-        _selectedChannelId.value = list[nextIdx].id
+        val nextId = list[nextIdx].id
+        _selectedChannelId.value = nextId
+        viewModelScope.launch { settingsPrefs.saveLastChannelId(nextId) }
     }
 
     fun findChannelByNumber(number: Int): ChannelEntity? =
@@ -234,6 +269,7 @@ class SenaStreamViewModel(
 
         return if (matched != null) {
             _selectedChannelId.value = matched.id
+            viewModelScope.launch { settingsPrefs.saveLastChannelId(matched.id) }
             if (openFullscreen || _fullscreenRequest.value?.isLive == true) {
                 openChannelFullscreen(matched)
             }
@@ -403,6 +439,19 @@ class SenaStreamViewModel(
                 postMessage("EPG synced: $count programs loaded")
             }.onFailure {
                 postMessage("EPG error: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun importLocalEpgXml(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.importLocalEpgXmlFile(uri)
+            _isBusy.value = false
+            res.onSuccess { info ->
+                postMessage("EPG loaded: ${info.programCount} programs (${info.channelCount} ch) from ${info.sourceName}")
+            }.onFailure {
+                postMessage("EPG file error: ${it.localizedMessage ?: "Invalid XMLTV file"}")
             }
         }
     }

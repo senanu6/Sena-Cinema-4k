@@ -47,12 +47,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -85,6 +90,7 @@ fun SettingsScreen(
     onAddXtream: (name: String, serverUrl: String, username: String, password: String, userAgent: String) -> Unit,
     onImportLocalM3u: (Uri, String) -> Unit,
     onSyncEpgUrl: (String) -> Unit,
+    onImportLocalEpgXml: (Uri) -> Unit,
     onRefreshPlaylist: (PlaylistEntity) -> Unit,
     onActivatePlaylist: (Long) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
@@ -97,11 +103,30 @@ fun SettingsScreen(
     onSetShowDiagnosticsDefault: (Boolean) -> Unit,
     onSetParentalPin: (String) -> Unit,
     onToggleParental: (Boolean) -> Unit,
+    restoreFocusTrigger: Int = 0,
+    initialCommandKey: String? = null,
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAddPlaylistDialog by remember { mutableStateOf(false) }
     var showEpgDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    val requesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    var lastSelectedKey by remember(initialCommandKey) { mutableStateOf(initialCommandKey) }
+    var wasDialogOpen by remember { mutableStateOf(false) }
+
+    fun reqFor(key: String): FocusRequester = requesters.getOrPut(key) { FocusRequester() }
+
+    LaunchedEffect(restoreFocusTrigger, showAddPlaylistDialog, showEpgDialog, showPinDialog) {
+        val anyOpen = showAddPlaylistDialog || showEpgDialog || showPinDialog
+        val dialogClosed = wasDialogOpen && !anyOpen
+        wasDialogOpen = anyOpen
+        if ((restoreFocusTrigger > 0 || dialogClosed) && !anyOpen) {
+            val targetKey = lastSelectedKey ?: initialCommandKey ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
+            runCatching { requesters[targetKey]?.requestFocus() }
+        }
+    }
 
     // Zero-permission Storage Access Framework M3U file picker
     val m3uFilePicker = rememberLauncherForActivityResult(
@@ -109,6 +134,18 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             onImportLocalM3u(uri, "Local M3U File")
+        }
+    }
+
+    // Zero-permission Storage Access Framework XMLTV EPG (.xml / .xml.gz) file picker
+    val epgXmlMimeTypes = remember {
+        arrayOf("text/xml", "application/xml", "application/gzip", "application/x-gzip", "*/*")
+    }
+    val epgFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportLocalEpgXml(uri)
         }
     }
 
@@ -141,28 +178,52 @@ fun SettingsScreen(
             SectionCard(title = "Playlists & IPTV Accounts", icon = Icons.Rounded.PlaylistPlay) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = { showAddPlaylistDialog = true },
+                        onClick = {
+                            lastSelectedKey = "settings_add_playlist"
+                            onCommandSelected("settings_add_playlist")
+                            showAddPlaylistDialog = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = TextOnCyan),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp).testTag("settings_add_playlist"),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(reqFor("settings_add_playlist"))
+                            .onFocusChanged { if (it.isFocused) lastSelectedKey = "settings_add_playlist" }
+                            .testTag("settings_add_playlist"),
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Add M3U / Xtream")
                     }
                     OutlinedButton(
-                        onClick = { m3uFilePicker.launch(arrayOf("*/*")) },
+                        onClick = {
+                            lastSelectedKey = "settings_local_m3u"
+                            onCommandSelected("settings_local_m3u")
+                            m3uFilePicker.launch(arrayOf("*/*"))
+                        },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(reqFor("settings_local_m3u"))
+                            .onFocusChanged { if (it.isFocused) lastSelectedKey = "settings_local_m3u" }
+                            .testTag("settings_local_m3u"),
                     ) {
                         Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Local M3U", color = TextPrimary)
                     }
                     OutlinedButton(
-                        onClick = onReloadDemo,
+                        onClick = {
+                            lastSelectedKey = "settings_reload_demo"
+                            onCommandSelected("settings_reload_demo")
+                            onReloadDemo()
+                        },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(reqFor("settings_reload_demo"))
+                            .onFocusChanged { if (it.isFocused) lastSelectedKey = "settings_reload_demo" }
+                            .testTag("settings_reload_demo"),
                     ) {
                         Text("Reload Demo", color = LuminousAmber)
                     }
@@ -214,19 +275,49 @@ fun SettingsScreen(
         item {
             SectionCard(title = "EPG TV Guide (XMLTV)", icon = Icons.Rounded.Schedule) {
                 Text(
-                    "Connect an XMLTV EPG feed URL to hydrate live channel schedules and Catch-Up indicators.",
+                    "Connect an XMLTV EPG feed URL or load a local .xml / .xml.gz file to hydrate live channel schedules and Catch-Up indicators.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showEpgDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(48.dp),
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = ElectricCyan)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Sync XMLTV EPG URL", color = ElectricCyan)
+                    OutlinedButton(
+                        onClick = {
+                            lastSelectedKey = "settings_sync_epg_url"
+                            onCommandSelected("settings_sync_epg_url")
+                            showEpgDialog = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(reqFor("settings_sync_epg_url"))
+                            .onFocusChanged { if (it.isFocused) lastSelectedKey = "settings_sync_epg_url" }
+                            .testTag("settings_sync_epg_url"),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("EPG URL", color = ElectricCyan, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            lastSelectedKey = "settings_load_epg_xml"
+                            onCommandSelected("settings_load_epg_xml")
+                            epgFilePicker.launch(epgXmlMimeTypes)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusRequester(reqFor("settings_load_epg_xml"))
+                            .onFocusChanged { if (it.isFocused) lastSelectedKey = "settings_load_epg_xml" }
+                            .testTag("settings_load_epg_xml"),
+                    ) {
+                        Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Load .xml", color = TextPrimary, maxLines = 1)
+                    }
                 }
             }
         }
@@ -345,15 +436,32 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showEpgDialog = false },
             containerColor = ObsidianSurface,
-            title = { Text("Sync XMLTV EPG", color = TextPrimary) },
+            title = { Text("Load XMLTV EPG", color = TextPrimary) },
             text = {
-                OutlinedTextField(
-                    value = epgUrl,
-                    onValueChange = { epgUrl = it },
-                    label = { Text("XMLTV URL (.xml)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = epgUrl,
+                        onValueChange = { epgUrl = it },
+                        label = { Text("XMLTV URL (.xml / .xml.gz)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showEpgDialog = false
+                            epgFilePicker.launch(epgXmlMimeTypes)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("epg_dialog_pick_xml"),
+                    ) {
+                        Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Choose local .xml file instead", color = ElectricCyan)
+                    }
+                }
             },
             confirmButton = {
                 Button(

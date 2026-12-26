@@ -99,20 +99,22 @@ fun HomeScreen(
     onResumeHistory: (WatchHistoryEntity) -> Unit,
     onOpenVod: (VodItemEntity) -> Unit,
     restoreFocusTrigger: Int = 0,
+    initialCommandKey: String? = null,
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val featuredChannel = channels.firstOrNull { it.resolutionBadge == "4K" } ?: channels.firstOrNull()
     val liveFavorites = channels.filter { it.isFavorite }.ifEmpty { channels.take(6) }
     val itemFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
-    var lastSelectedKey by remember { mutableStateOf<String?>(null) }
+    var lastSelectedKey by remember(initialCommandKey) { mutableStateOf(initialCommandKey) }
 
     fun requesterFor(key: String): FocusRequester =
         itemFocusRequesters.getOrPut(key) { FocusRequester() }
 
     LaunchedEffect(restoreFocusTrigger) {
         if (restoreFocusTrigger > 0) {
-            val targetKey = lastSelectedKey ?: return@LaunchedEffect
-            kotlinx.coroutines.delay(50)
+            val targetKey = lastSelectedKey ?: initialCommandKey ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
             runCatching { itemFocusRequesters[targetKey]?.requestFocus() }
         }
     }
@@ -201,7 +203,13 @@ fun HomeScreen(
                                 .testTag("home_search_button")
                                 .tvFocusable(
                                     shape = CircleShape,
-                                    onClick = { onNavigate(SenaDestination.SEARCH) },
+                                    focusRequester = requesterFor("home_search"),
+                                    onFocused = { lastSelectedKey = "home_search" },
+                                    onClick = {
+                                        lastSelectedKey = "home_search"
+                                        onCommandSelected("home_search")
+                                        onNavigate(SenaDestination.SEARCH)
+                                    },
                                 )
                                 .background(Color(0xAA0D111A), CircleShape),
                             contentAlignment = Alignment.Center,
@@ -251,6 +259,7 @@ fun HomeScreen(
                         Button(
                             onClick = {
                                 lastSelectedKey = "hero_watch"
+                                onCommandSelected("hero_watch")
                                 featuredChannel?.let(onWatchChannel)
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -271,6 +280,7 @@ fun HomeScreen(
                         OutlinedButton(
                             onClick = {
                                 lastSelectedKey = "hero_multiview"
+                                onCommandSelected("hero_multiview")
                                 onNavigate(SenaDestination.MULTIVIEW)
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -309,7 +319,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.LiveTv,
                         accent = ElectricCyan,
                         tag = "quick_live",
-                        onClick = { onNavigate(SenaDestination.LIVE) },
+                        focusRequester = requesterFor("quick_live"),
+                        onFocused = { lastSelectedKey = "quick_live" },
+                        onClick = {
+                            lastSelectedKey = "quick_live"
+                            onCommandSelected("quick_live")
+                            onNavigate(SenaDestination.LIVE)
+                        },
                     )
                 }
                 item {
@@ -319,7 +335,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.ViewList,
                         accent = SignalEmerald,
                         tag = "quick_guide",
-                        onClick = { onNavigate(SenaDestination.GUIDE) },
+                        focusRequester = requesterFor("quick_guide"),
+                        onFocused = { lastSelectedKey = "quick_guide" },
+                        onClick = {
+                            lastSelectedKey = "quick_guide"
+                            onCommandSelected("quick_guide")
+                            onNavigate(SenaDestination.GUIDE)
+                        },
                     )
                 }
                 item {
@@ -329,7 +351,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.GridView,
                         accent = LuminousAmber,
                         tag = "quick_multiview",
-                        onClick = { onNavigate(SenaDestination.MULTIVIEW) },
+                        focusRequester = requesterFor("quick_multiview"),
+                        onFocused = { lastSelectedKey = "quick_multiview" },
+                        onClick = {
+                            lastSelectedKey = "quick_multiview"
+                            onCommandSelected("quick_multiview")
+                            onNavigate(SenaDestination.MULTIVIEW)
+                        },
                     )
                 }
                 item {
@@ -339,7 +367,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.Movie,
                         accent = VioletAccent,
                         tag = "quick_movies",
-                        onClick = { onNavigate(SenaDestination.MOVIES) },
+                        focusRequester = requesterFor("quick_movies"),
+                        onFocused = { lastSelectedKey = "quick_movies" },
+                        onClick = {
+                            lastSelectedKey = "quick_movies"
+                            onCommandSelected("quick_movies")
+                            onNavigate(SenaDestination.MOVIES)
+                        },
                     )
                 }
                 item {
@@ -349,7 +383,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.Tv,
                         accent = Color(0xFFEC4899),
                         tag = "quick_series",
-                        onClick = { onNavigate(SenaDestination.SERIES) },
+                        focusRequester = requesterFor("quick_series"),
+                        onFocused = { lastSelectedKey = "quick_series" },
+                        onClick = {
+                            lastSelectedKey = "quick_series"
+                            onCommandSelected("quick_series")
+                            onNavigate(SenaDestination.SERIES)
+                        },
                     )
                 }
                 item {
@@ -359,7 +399,13 @@ fun HomeScreen(
                         icon = Icons.Rounded.Add,
                         accent = ElectricCyan,
                         tag = "quick_playlist",
-                        onClick = { onNavigate(SenaDestination.SETTINGS) },
+                        focusRequester = requesterFor("quick_playlist"),
+                        onFocused = { lastSelectedKey = "quick_playlist" },
+                        onClick = {
+                            lastSelectedKey = "quick_playlist"
+                            onCommandSelected("quick_playlist")
+                            onNavigate(SenaDestination.SETTINGS)
+                        },
                     )
                 }
             }
@@ -388,6 +434,7 @@ fun HomeScreen(
                                     onFocused = { lastSelectedKey = cardKey },
                                     onClick = {
                                         lastSelectedKey = cardKey
+                                        onCommandSelected(cardKey)
                                         onResumeHistory(entry)
                                     },
                                 )
@@ -484,6 +531,7 @@ fun HomeScreen(
                                     onFocused = { lastSelectedKey = chKey },
                                     onClick = {
                                         lastSelectedKey = chKey
+                                        onCommandSelected(chKey)
                                         onWatchChannel(ch)
                                     },
                                 )
@@ -553,6 +601,7 @@ fun HomeScreen(
                             onFocused = { lastSelectedKey = mKey },
                             onClick = {
                                 lastSelectedKey = mKey
+                                onCommandSelected(mKey)
                                 onOpenVod(movie)
                             },
                         )
@@ -582,6 +631,7 @@ fun HomeScreen(
                             onFocused = { lastSelectedKey = sKey },
                             onClick = {
                                 lastSelectedKey = sKey
+                                onCommandSelected(sKey)
                                 onOpenVod(show)
                             },
                         )
@@ -640,6 +690,8 @@ private fun QuickTile(
     accent: Color,
     tag: String,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -649,6 +701,8 @@ private fun QuickTile(
             .tvFocusable(
                 shape = RoundedCornerShape(14.dp),
                 focusColor = accent,
+                focusRequester = focusRequester,
+                onFocused = onFocused,
                 onClick = onClick,
             )
             .background(

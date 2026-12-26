@@ -29,12 +29,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,10 +71,29 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onWatchChannel: (ChannelEntity) -> Unit,
     onOpenVod: (VodItemEntity) -> Unit,
+    restoreFocusTrigger: Int = 0,
+    initialFilter: String? = null,
+    initialCommandKey: String? = null,
+    onFilterChanged: (String) -> Unit = {},
+    onCommandSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var filter by remember { mutableStateOf("All") }
+    var filter by rememberSaveable(initialFilter) {
+        mutableStateOf(initialFilter?.takeIf { it.isNotBlank() } ?: "All")
+    }
     val filters = listOf("All", "Channels", "TV Guide", "VOD")
+    val requesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    var lastSelectedKey by remember(initialCommandKey) { mutableStateOf(initialCommandKey) }
+
+    fun reqFor(key: String): FocusRequester = requesters.getOrPut(key) { FocusRequester() }
+
+    LaunchedEffect(restoreFocusTrigger) {
+        if (restoreFocusTrigger > 0) {
+            val targetKey = lastSelectedKey ?: initialCommandKey ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
+            runCatching { requesters[targetKey]?.requestFocus() }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -104,19 +129,29 @@ fun SearchScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .focusRequester(reqFor("search_input"))
+                .onFocusChanged { if (it.isFocused) lastSelectedKey = "search_input" }
                 .testTag("global_search_input"),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             filters.forEach { tab ->
                 val selected = filter == tab
+                val tabKey = "filter_$tab"
                 Box(
                     modifier = Modifier
                         .height(48.dp)
                         .tvFocusable(
                             shape = RoundedCornerShape(24.dp),
                             selected = selected,
-                            onClick = { filter = tab },
+                            focusRequester = reqFor(tabKey),
+                            onFocused = { lastSelectedKey = tabKey },
+                            onClick = {
+                                filter = tab
+                                lastSelectedKey = tabKey
+                                onFilterChanged(tab)
+                                onCommandSelected(tabKey)
+                            },
                         )
                         .background(if (selected) ElectricCyanGlow else ObsidianCard, RoundedCornerShape(24.dp))
                         .padding(horizontal = 16.dp),
@@ -177,7 +212,13 @@ fun SearchScreen(
                                 .fillMaxWidth()
                                 .tvFocusable(
                                     shape = RoundedCornerShape(12.dp),
-                                    onClick = { onWatchChannel(ch) },
+                                    focusRequester = reqFor("ch_${ch.id}"),
+                                    onFocused = { lastSelectedKey = "ch_${ch.id}" },
+                                    onClick = {
+                                        lastSelectedKey = "ch_${ch.id}"
+                                        onCommandSelected("ch_${ch.id}")
+                                        onWatchChannel(ch)
+                                    },
                                 )
                                 .background(ObsidianCard, RoundedCornerShape(12.dp))
                                 .padding(12.dp),

@@ -45,6 +45,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.FocusZone
 import com.example.data.local.VodItemEntity
 import com.example.ui.components.ChannelNumberOsd
 import com.example.ui.components.ChannelNumberPadDialog
@@ -128,13 +129,18 @@ private fun SenaStreamRoot(
     val searchEpg by viewModel.searchEpg.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val lastSelection by viewModel.lastSelection.collectAsStateWithLifecycle()
 
     var currentDestinationRoute by rememberSaveable { mutableStateOf(SenaDestination.HOME.route) }
+    var didHydrateInitialState by rememberSaveable { mutableStateOf(false) }
+    var didRestoreInitialFocus by rememberSaveable { mutableStateOf(false) }
+
     val currentDestination = remember(currentDestinationRoute) {
         SenaDestination.entries.firstOrNull { it.route == currentDestinationRoute } ?: SenaDestination.HOME
     }
-    val setDestination: (SenaDestination) -> Unit = { dest ->
+    val setDestinationFromNav: (SenaDestination) -> Unit = { dest ->
         currentDestinationRoute = dest.route
+        viewModel.saveLastDestination(dest.route, FocusZone.NAV)
     }
     var pendingVodDetail by remember { mutableStateOf<VodItemEntity?>(null) }
 
@@ -144,6 +150,17 @@ private fun SenaStreamRoot(
     var restoreFocusTrigger by remember { mutableIntStateOf(0) }
     var wasFullscreenOpen by remember { mutableStateOf(false) }
     var wasNumberPadOpen by remember { mutableStateOf(false) }
+
+    // Hydrate last selected destination once from DataStore on cold launch (prevents Home flash)
+    LaunchedEffect(lastSelection) {
+        val saved = lastSelection ?: return@LaunchedEffect
+        if (!didHydrateInitialState) {
+            val validRoute = SenaDestination.entries.firstOrNull { it.route == saved.destinationRoute }?.route
+                ?: SenaDestination.HOME.route
+            currentDestinationRoute = validRoute
+            didHydrateInitialState = true
+        }
+    }
 
     // Remote numeric channel entry state
     var typedDigits by remember { mutableStateOf("") }
@@ -201,6 +218,33 @@ private fun SenaStreamRoot(
         }
     }
 
+    // Restore cursor to the exact last-selected command (nav tab including Home, or screen item) once loaded
+    val initialContentReady = when (currentDestination) {
+        SenaDestination.SETTINGS, SenaDestination.SEARCH -> true
+        SenaDestination.MOVIES -> movies.isNotEmpty()
+        SenaDestination.SERIES -> series.isNotEmpty()
+        else -> channels.isNotEmpty()
+    }
+    LaunchedEffect(didHydrateInitialState, didRestoreInitialFocus, initialContentReady) {
+        if (didHydrateInitialState && !didRestoreInitialFocus) {
+            val saved = lastSelection ?: return@LaunchedEffect
+            val wantsContent = saved.focusZone == FocusZone.CONTENT && (
+                !saved.commandFor(currentDestination.route).isNullOrEmpty() ||
+                    (currentDestination == SenaDestination.LIVE && saved.lastChannelId != null)
+                )
+            if (wantsContent && !initialContentReady) return@LaunchedEffect
+            didRestoreInitialFocus = true
+            delay(80)
+            if (fullscreenReq == null && !showNumberPadDialog) {
+                if (wantsContent) {
+                    restoreFocusTrigger++
+                } else {
+                    runCatching { navFocusRequesters[currentDestination]?.requestFocus() }
+                }
+            }
+        }
+    }
+
     // Trigger focus restoration to the last-selected item whenever Fullscreen or Number Pad closes
     LaunchedEffect(fullscreenReq, showNumberPadDialog) {
         val fullscreenClosed = wasFullscreenOpen && fullscreenReq == null
@@ -214,6 +258,7 @@ private fun SenaStreamRoot(
 
     // Keep user on their current screen on Back press; move cursor to the active nav tab instead of jumping to Home
     BackHandler(enabled = currentDestination != SenaDestination.HOME && fullscreenReq == null && typedDigits.isEmpty() && !showNumberPadDialog) {
+        viewModel.saveLastFocusZone(FocusZone.NAV)
         runCatching { navFocusRequesters[currentDestination]?.requestFocus() }
     }
 
@@ -279,6 +324,12 @@ private fun SenaStreamRoot(
                 false
             },
     ) {
+        if (!didHydrateInitialState) {
+            Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid))
+            return@Box
+        }
+
+        val savedState = lastSelection
         val activeFullscreen = fullscreenReq
         val isMediaActive = activeFullscreen == null
 
@@ -287,7 +338,14 @@ private fun SenaStreamRoot(
 
             val openVodAndNavigate: (VodItemEntity) -> Unit = { item ->
                 pendingVodDetail = item
-                setDestination(if (item.type == "SERIES") SenaDestination.SERIES else SenaDestination.MOVIES)
+                val targetDest = if (item.type == "SERIES") SenaDestination.SERIES else SenaDestination.MOVIES
+                currentDestinationRoute = targetDest.route
+                viewModel.saveLastCommand(
+                    slot = targetDest.route,
+                    commandKey = "vod_${item.id}",
+                    destinationRoute = targetDest.route,
+                    focusZone = FocusZone.CONTENT,
+                )
             }
 
             val contentBlock: @Composable (Modifier) -> Unit = { slotModifier ->
@@ -301,7 +359,11 @@ private fun SenaStreamRoot(
                         watchHistory = watchHistory,
                         isWideScreen = isWideScreen,
                         restoreFocusTrigger = restoreFocusTrigger,
-                        onNavigate = setDestination,
+                        initialCommandKey = savedState?.commandFor("home"),
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("home", key, destinationRoute = "home", focusZone = FocusZone.CONTENT)
+                        },
+                        onNavigate = setDestinationFromNav,
                         onWatchChannel = { viewModel.openChannelFullscreen(it) },
                         onResumeHistory = { viewModel.resumeHistory(it) },
                         onOpenVod = openVodAndNavigate,
@@ -317,6 +379,13 @@ private fun SenaStreamRoot(
                         isWideScreen = isWideScreen,
                         isMediaActive = isMediaActive,
                         restoreFocusTrigger = restoreFocusTrigger,
+                        initialCategory = savedState?.commandFor("live_category"),
+                        onCategoryChanged = { cat ->
+                            viewModel.saveLastCommand("live_category", cat, destinationRoute = "live", focusZone = FocusZone.CONTENT)
+                        },
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("live", key, destinationRoute = "live", focusZone = FocusZone.CONTENT)
+                        },
                         onSelectChannel = { viewModel.selectChannel(it) },
                         onOpenFullscreen = { viewModel.openChannelFullscreen(it) },
                         onToggleFavorite = { viewModel.toggleChannelFavorite(it) },
@@ -334,8 +403,13 @@ private fun SenaStreamRoot(
                         reminders = reminders,
                         preferences = preferences,
                         restoreFocusTrigger = restoreFocusTrigger,
+                        initialCommandKey = savedState?.commandFor("guide"),
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("guide", key, destinationRoute = "guide", focusZone = FocusZone.CONTENT)
+                        },
                         onWatchChannel = { viewModel.openChannelFullscreen(it) },
                         onToggleReminder = { p, c -> viewModel.toggleReminder(p, c) },
+                        onImportLocalEpgXml = { viewModel.importLocalEpgXml(it) },
                         modifier = slotModifier,
                     )
 
@@ -348,8 +422,15 @@ private fun SenaStreamRoot(
                         okHttpClient = okHttpClient,
                         isMediaActive = isMediaActive,
                         restoreFocusTrigger = restoreFocusTrigger,
+                        initialSlotIndex = savedState?.commandFor("multiview")?.removePrefix("slot_")?.toIntOrNull() ?: 0,
+                        onSlotSelected = { idx ->
+                            viewModel.saveLastCommand("multiview", "slot_$idx", destinationRoute = "multiview", focusZone = FocusZone.CONTENT)
+                        },
                         onChangeLayout = { viewModel.setMultiViewLayout(it) },
-                        onSetAudioSlot = { viewModel.setActiveAudioSlot(it) },
+                        onSetAudioSlot = { idx ->
+                            viewModel.saveLastCommand("multiview", "slot_$idx", destinationRoute = "multiview", focusZone = FocusZone.CONTENT)
+                            viewModel.setActiveAudioSlot(idx)
+                        },
                         onAssignSlotChannel = { idx, chId -> viewModel.setMultiViewSlotChannel(idx, chId) },
                         onMaximizeChannel = { viewModel.openChannelFullscreen(it) },
                         modifier = slotModifier,
@@ -365,6 +446,18 @@ private fun SenaStreamRoot(
                         initialSelectedItem = pendingVodDetail?.takeIf { it.type == "MOVIE" },
                         onClearInitialSelection = { pendingVodDetail = null },
                         restoreFocusTrigger = restoreFocusTrigger,
+                        initialCategory = savedState?.commandFor("movies_category"),
+                        initialSortBy = savedState?.commandFor("movies_sort"),
+                        initialVodId = savedState?.commandFor("movies")?.removePrefix("vod_")?.toLongOrNull(),
+                        onCategoryChanged = { cat ->
+                            viewModel.saveLastCommand("movies_category", cat, destinationRoute = "movies", focusZone = FocusZone.CONTENT)
+                        },
+                        onSortChanged = { sort ->
+                            viewModel.saveLastCommand("movies_sort", sort, destinationRoute = "movies", focusZone = FocusZone.CONTENT)
+                        },
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("movies", key, destinationRoute = "movies", focusZone = FocusZone.CONTENT)
+                        },
                         modifier = slotModifier,
                     )
 
@@ -378,6 +471,18 @@ private fun SenaStreamRoot(
                         initialSelectedItem = pendingVodDetail?.takeIf { it.type == "SERIES" },
                         onClearInitialSelection = { pendingVodDetail = null },
                         restoreFocusTrigger = restoreFocusTrigger,
+                        initialCategory = savedState?.commandFor("series_category"),
+                        initialSortBy = savedState?.commandFor("series_sort"),
+                        initialVodId = savedState?.commandFor("series")?.removePrefix("vod_")?.toLongOrNull(),
+                        onCategoryChanged = { cat ->
+                            viewModel.saveLastCommand("series_category", cat, destinationRoute = "series", focusZone = FocusZone.CONTENT)
+                        },
+                        onSortChanged = { sort ->
+                            viewModel.saveLastCommand("series_sort", sort, destinationRoute = "series", focusZone = FocusZone.CONTENT)
+                        },
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("series", key, destinationRoute = "series", focusZone = FocusZone.CONTENT)
+                        },
                         modifier = slotModifier,
                     )
 
@@ -388,6 +493,15 @@ private fun SenaStreamRoot(
                         vodMatches = searchVod,
                         allChannels = channels,
                         preferences = preferences,
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        initialFilter = savedState?.commandFor("search_filter"),
+                        initialCommandKey = savedState?.commandFor("search"),
+                        onFilterChanged = { filter ->
+                            viewModel.saveLastCommand("search_filter", filter, destinationRoute = "search", focusZone = FocusZone.CONTENT)
+                        },
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("search", key, destinationRoute = "search", focusZone = FocusZone.CONTENT)
+                        },
                         onQueryChange = { viewModel.updateSearchQuery(it) },
                         onWatchChannel = { viewModel.openChannelFullscreen(it) },
                         onOpenVod = openVodAndNavigate,
@@ -402,6 +516,7 @@ private fun SenaStreamRoot(
                         onAddXtream = { n, s, u, p, ua -> viewModel.addXtreamAccount(n, s, u, p, ua) },
                         onImportLocalM3u = { uri, n -> viewModel.importLocalM3u(uri, n) },
                         onSyncEpgUrl = { viewModel.syncEpgUrl(it) },
+                        onImportLocalEpgXml = { viewModel.importLocalEpgXml(it) },
                         onRefreshPlaylist = { viewModel.refreshPlaylist(it) },
                         onActivatePlaylist = { viewModel.activatePlaylist(it) },
                         onDeletePlaylist = { viewModel.deletePlaylist(it) },
@@ -414,6 +529,11 @@ private fun SenaStreamRoot(
                         onSetShowDiagnosticsDefault = { viewModel.setShowDiagnosticsDefault(it) },
                         onSetParentalPin = { viewModel.setParentalPin(it) },
                         onToggleParental = { viewModel.toggleParentalEnabled(it) },
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        initialCommandKey = savedState?.commandFor("settings"),
+                        onCommandSelected = { key ->
+                            viewModel.saveLastCommand("settings", key, destinationRoute = "settings", focusZone = FocusZone.CONTENT)
+                        },
                         modifier = slotModifier,
                     )
                 }
@@ -424,7 +544,7 @@ private fun SenaStreamRoot(
                     SenaSideNavRail(
                         current = currentDestination,
                         activePlaylistName = activePlaylist?.name ?: "Public Demo",
-                        onSelect = setDestination,
+                        onSelect = setDestinationFromNav,
                         itemFocusRequesters = navFocusRequesters,
                     )
                     contentBlock(Modifier.weight(1f))
@@ -434,7 +554,7 @@ private fun SenaStreamRoot(
                     contentBlock(Modifier.weight(1f))
                     SenaCompactBottomBar(
                         current = currentDestination,
-                        onSelect = setDestination,
+                        onSelect = setDestinationFromNav,
                         itemFocusRequesters = navFocusRequesters,
                     )
                 }

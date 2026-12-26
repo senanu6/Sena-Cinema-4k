@@ -82,10 +82,12 @@ fun MultiViewScreen(
     onMaximizeChannel: (ChannelEntity) -> Unit,
     isMediaActive: Boolean = true,
     restoreFocusTrigger: Int = 0,
+    initialSlotIndex: Int = 0,
+    onSlotSelected: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pickerSlotIndex by remember { mutableStateOf<Int?>(null) }
-    var lastFocusedSlot by remember { mutableIntStateOf(0) }
+    var lastFocusedSlot by remember(initialSlotIndex) { mutableIntStateOf(initialSlotIndex.coerceIn(0, 3)) }
     val slotRequesters = remember { List(4) { FocusRequester() } }
 
     var wasPickerOpen by remember { mutableStateOf(false) }
@@ -366,6 +368,7 @@ fun MultiViewScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     onClick = {
                                         onAssignSlotChannel(targetSlot, ch.id)
+                                        onSlotSelected(targetSlot)
                                         pickerSlotIndex = null
                                     },
                                 )
