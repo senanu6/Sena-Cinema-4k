@@ -18,22 +18,33 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.VodItemEntity
+import com.example.ui.components.ChannelNumberOsd
+import com.example.ui.components.ChannelNumberPadDialog
 import com.example.ui.components.SenaCompactBottomBar
 import com.example.ui.components.SenaDestination
 import com.example.ui.components.SenaSideNavRail
@@ -118,8 +129,64 @@ private fun SenaStreamRoot(
     var currentDestination by remember { mutableStateOf(SenaDestination.HOME) }
     var pendingVodDetail by remember { mutableStateOf<VodItemEntity?>(null) }
 
+    // Remote numeric channel entry state
+    var typedDigits by remember { mutableStateOf("") }
+    var osdProgress by remember { mutableFloatStateOf(1f) }
+    var showNumberPadDialog by remember { mutableStateOf(false) }
+
+    val exactChannelMatch = remember(typedDigits, channels) {
+        typedDigits.toIntOrNull()?.let { viewModel.findChannelByNumber(it) }
+    }
+    val prefixChannelMatch = remember(typedDigits, channels) {
+        viewModel.findChannelByPrefix(typedDigits)
+    }
+
+    val allowRemoteDigitJump =
+        fullscreenReq?.isLive == true ||
+            (fullscreenReq == null &&
+                currentDestination != SenaDestination.SEARCH &&
+                currentDestination != SenaDestination.SETTINGS)
+
+    val commitDigitsNow: () -> Unit = {
+        val current = typedDigits
+        if (current.isNotEmpty()) {
+            val openFullscreen = fullscreenReq?.isLive == true || currentDestination != SenaDestination.LIVE
+            viewModel.tuneToChannelDigits(
+                digits = current,
+                openFullscreen = openFullscreen,
+                allowPrefixFallback = true,
+            )
+            typedDigits = ""
+            showNumberPadDialog = false
+        }
+    }
+
+    // Auto-tune countdown when entering digits via remote (skipped while modal keypad is open)
+    LaunchedEffect(typedDigits, showNumberPadDialog) {
+        if (typedDigits.isNotEmpty() && !showNumberPadDialog) {
+            val totalMs = 1_800L
+            val stepMs = 60L
+            var elapsed = 0L
+            osdProgress = 1f
+            while (elapsed < totalMs) {
+                delay(stepMs)
+                elapsed += stepMs
+                osdProgress = (1f - elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            }
+            val openFullscreen = fullscreenReq?.isLive == true || currentDestination != SenaDestination.LIVE
+            viewModel.tuneToChannelDigits(
+                digits = typedDigits,
+                openFullscreen = openFullscreen,
+                allowPrefixFallback = false,
+            )
+            typedDigits = ""
+        } else {
+            osdProgress = 1f
+        }
+    }
+
     // Return to Home on Back press from any secondary screen
-    BackHandler(enabled = currentDestination != SenaDestination.HOME && fullscreenReq == null) {
+    BackHandler(enabled = currentDestination != SenaDestination.HOME && fullscreenReq == null && typedDigits.isEmpty()) {
         currentDestination = SenaDestination.HOME
     }
 
@@ -130,7 +197,61 @@ private fun SenaStreamRoot(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianVoid)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
+                // Numeric key entry on TV remote or keyboard
+                val digit = keyToDigit(event.key)
+                if (digit != null && (showNumberPadDialog || allowRemoteDigitJump)) {
+                    if (typedDigits.length < 4) {
+                        typedDigits += digit
+                    } else {
+                        typedDigits = digit
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
+                // Confirm, edit, or cancel while digits are entered
+                if (typedDigits.isNotEmpty()) {
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                            commitDigitsNow()
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.Backspace, Key.Delete -> {
+                            typedDigits = typedDigits.dropLast(1)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.Escape, Key.Back -> {
+                            typedDigits = ""
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                }
+
+                // Dedicated Channel Up/Down remote keys on Live TV screen
+                if (fullscreenReq == null && currentDestination == SenaDestination.LIVE && !showNumberPadDialog) {
+                    when (event.key) {
+                        Key.ChannelUp, Key.PageUp -> {
+                            viewModel.selectAdjacentChannel(1)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.ChannelDown, Key.PageDown -> {
+                            viewModel.selectAdjacentChannel(-1)
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                }
+
+                false
+            },
+    ) {
         val activeFullscreen = fullscreenReq
         if (activeFullscreen != null) {
             FullscreenPlayerScreen(
@@ -143,6 +264,10 @@ private fun SenaStreamRoot(
                 onSwitchChannel = { viewModel.openChannelFullscreen(it) },
                 onSaveProgress = { pos, dur -> viewModel.savePlaybackProgress(activeFullscreen, pos, dur) },
                 onRequestPip = onRequestPip,
+                onOpenNumberPad = {
+                    typedDigits = ""
+                    showNumberPadDialog = true
+                },
             )
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -180,6 +305,11 @@ private fun SenaStreamRoot(
                             onSelectChannel = { viewModel.selectChannel(it) },
                             onOpenFullscreen = { viewModel.openChannelFullscreen(it) },
                             onToggleFavorite = { viewModel.toggleChannelFavorite(it) },
+                            onZapPreview = { delta -> viewModel.selectAdjacentChannel(delta) },
+                            onOpenNumberPad = {
+                                typedDigits = ""
+                                showNumberPadDialog = true
+                            },
                             modifier = slotModifier,
                         )
 
@@ -290,6 +420,48 @@ private fun SenaStreamRoot(
             }
         }
 
+        // Floating Channel Number OSD (for direct remote 0–9 entry)
+        if (!showNumberPadDialog) {
+            ChannelNumberOsd(
+                digits = typedDigits,
+                exactMatch = exactChannelMatch,
+                prefixMatch = prefixChannelMatch,
+                progress = osdProgress,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 18.dp, end = 20.dp),
+            )
+        }
+
+        // Interactive Numeric Keypad Dialog (touch & D-pad friendly)
+        if (showNumberPadDialog) {
+            ChannelNumberPadDialog(
+                digits = typedDigits,
+                channels = channels,
+                exactMatch = exactChannelMatch,
+                prefixMatch = prefixChannelMatch,
+                onDigit = { digit ->
+                    typedDigits = if (typedDigits.length < 4) typedDigits + digit else digit
+                },
+                onBackspace = { typedDigits = typedDigits.dropLast(1) },
+                onClear = { typedDigits = "" },
+                onSubmit = { commitDigitsNow() },
+                onQuickSelectChannel = { ch ->
+                    viewModel.tuneToChannelDigits(
+                        digits = ch.number.toString(),
+                        openFullscreen = fullscreenReq?.isLive == true || currentDestination != SenaDestination.LIVE,
+                    )
+                    typedDigits = ""
+                    showNumberPadDialog = false
+                },
+                onDismiss = {
+                    typedDigits = ""
+                    showNumberPadDialog = false
+                },
+            )
+        }
+
         // Transient Toast Banner
         AnimatedVisibility(
             visible = statusMessage != null,
@@ -313,4 +485,18 @@ private fun SenaStreamRoot(
             }
         }
     }
+}
+
+private fun keyToDigit(key: Key): String? = when (key) {
+    Key.Zero, Key.NumPad0 -> "0"
+    Key.One, Key.NumPad1 -> "1"
+    Key.Two, Key.NumPad2 -> "2"
+    Key.Three, Key.NumPad3 -> "3"
+    Key.Four, Key.NumPad4 -> "4"
+    Key.Five, Key.NumPad5 -> "5"
+    Key.Six, Key.NumPad6 -> "6"
+    Key.Seven, Key.NumPad7 -> "7"
+    Key.Eight, Key.NumPad8 -> "8"
+    Key.Nine, Key.NumPad9 -> "9"
+    else -> null
 }

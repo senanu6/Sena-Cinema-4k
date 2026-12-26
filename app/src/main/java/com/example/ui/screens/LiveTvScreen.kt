@@ -24,9 +24,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
@@ -86,6 +89,8 @@ fun LiveTvScreen(
     onSelectChannel: (Long) -> Unit,
     onOpenFullscreen: (ChannelEntity) -> Unit,
     onToggleFavorite: (ChannelEntity) -> Unit,
+    onZapPreview: (Int) -> Unit,
+    onOpenNumberPad: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val categories = remember(channels) {
@@ -227,6 +232,8 @@ fun LiveTvScreen(
                             onDiagnostics = { diagnostics = it },
                             onOpenFullscreen = { onOpenFullscreen(activeChannel) },
                             onToggleFavorite = { onToggleFavorite(activeChannel) },
+                            onZapPreview = onZapPreview,
+                            onOpenNumberPad = onOpenNumberPad,
                         )
                     }
                 }
@@ -272,6 +279,30 @@ fun LiveTvScreen(
                                 )
                             }
                             Row {
+                                IconButton(
+                                    onClick = onOpenNumberPad,
+                                    modifier = Modifier.testTag("live_compact_keypad_button"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Dialpad,
+                                        contentDescription = "Enter channel number",
+                                        tint = ElectricCyan,
+                                    )
+                                }
+                                IconButton(onClick = { onZapPreview(-1) }) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Previous channel",
+                                        tint = TextPrimary,
+                                    )
+                                }
+                                IconButton(onClick = { onZapPreview(1) }) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Next channel",
+                                        tint = TextPrimary,
+                                    )
+                                }
                                 IconButton(onClick = { previewMuted = !previewMuted }) {
                                     Icon(
                                         if (previewMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
@@ -354,6 +385,8 @@ private fun PreviewPaneContent(
     onDiagnostics: (StreamDiagnostics) -> Unit,
     onOpenFullscreen: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onZapPreview: (Int) -> Unit,
+    onOpenNumberPad: () -> Unit,
 ) {
     val now = System.currentTimeMillis()
     val current = findCurrentProg(epgList)
@@ -438,18 +471,73 @@ private fun PreviewPaneContent(
         }
     }
 
-    Button(
-        onClick = onOpenFullscreen,
-        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = TextOnCyan),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("live_watch_fullscreen_button"),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Fullscreen, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text("Watch Fullscreen (Enter)")
+        Button(
+            onClick = onOpenFullscreen,
+            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = TextOnCyan),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("live_watch_fullscreen_button"),
+        ) {
+            Icon(Icons.Rounded.Fullscreen, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Watch Fullscreen", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("live_keypad_button")
+                .tvFocusable(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = onOpenNumberPad,
+                )
+                .background(ObsidianCard, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Dialpad,
+                    contentDescription = "Enter channel number",
+                    tint = ElectricCyan,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text("123", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+            }
+        }
+        IconButton(
+            onClick = { onZapPreview(-1) },
+            modifier = Modifier
+                .background(ObsidianCard, RoundedCornerShape(12.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp)),
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Previous channel",
+                tint = TextPrimary,
+            )
+        }
+        IconButton(
+            onClick = { onZapPreview(1) },
+            modifier = Modifier
+                .background(ObsidianCard, RoundedCornerShape(12.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp)),
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Next channel",
+                tint = TextPrimary,
+            )
+        }
     }
 
     if (current != null) {

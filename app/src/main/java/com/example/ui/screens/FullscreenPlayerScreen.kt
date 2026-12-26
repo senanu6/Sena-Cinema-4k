@@ -31,10 +31,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
@@ -61,8 +62,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +113,7 @@ fun FullscreenPlayerScreen(
     onSwitchChannel: (ChannelEntity) -> Unit,
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onRequestPip: () -> Unit,
+    onOpenNumberPad: () -> Unit,
 ) {
     BackHandler { onClose() }
 
@@ -123,6 +133,11 @@ fun FullscreenPlayerScreen(
     var durMs by remember { mutableLongStateOf(0L) }
     var interactionTick by remember { mutableLongStateOf(0L) }
 
+    val rootFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { rootFocusRequester.requestFocus() }
+    }
+
     LaunchedEffect(showHud, interactionTick, showChannelDrawer, isLocked) {
         if (showHud && !showChannelDrawer && !isLocked) {
             delay(5_000L)
@@ -134,6 +149,34 @@ fun FullscreenPlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    request.isLive &&
+                    !showChannelDrawer &&
+                    !showTrackDialog &&
+                    !isLocked
+                ) {
+                    when (event.key) {
+                        Key.DirectionUp, Key.ChannelUp, Key.PageUp -> {
+                            onZapChannel(1)
+                            showHud = true
+                            interactionTick++
+                            true
+                        }
+                        Key.DirectionDown, Key.ChannelDown, Key.PageDown -> {
+                            onZapChannel(-1)
+                            showHud = true
+                            interactionTick++
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -319,7 +362,7 @@ fun FullscreenPlayerScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (request.isLive) {
                                     IconButton(onClick = { onZapChannel(-1); interactionTick++ }) {
-                                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous channel", tint = TextPrimary)
+                                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Previous channel", tint = TextPrimary)
                                     }
                                 }
                                 IconButton(
@@ -336,7 +379,7 @@ fun FullscreenPlayerScreen(
                                 }
                                 if (request.isLive) {
                                     IconButton(onClick = { onZapChannel(1); interactionTick++ }) {
-                                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Next channel", tint = TextPrimary)
+                                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Next channel", tint = TextPrimary)
                                     }
                                 }
                                 IconButton(onClick = { isMuted = !isMuted; interactionTick++ }) {
@@ -369,6 +412,25 @@ fun FullscreenPlayerScreen(
                                     color = SignalEmerald,
                                 )
                                 if (request.isLive) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("player_keypad_button")
+                                            .tvFocusable(
+                                                shape = RoundedCornerShape(10.dp),
+                                                onClick = {
+                                                    onOpenNumberPad()
+                                                    interactionTick++
+                                                },
+                                            )
+                                            .background(ObsidianCard.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Dialpad, contentDescription = "Enter channel number", tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                                        Text("123", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .height(48.dp)

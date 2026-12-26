@@ -196,6 +196,54 @@ class SenaStreamViewModel(
         openChannelFullscreen(list[nextIdx])
     }
 
+    fun selectAdjacentChannel(delta: Int) {
+        val list = channels.value
+        if (list.isEmpty()) return
+        val idx = list.indexOfFirst { it.id == _selectedChannelId.value }
+        val nextIdx = if (idx < 0) 0 else (idx + delta + list.size) % list.size
+        _selectedChannelId.value = list[nextIdx].id
+    }
+
+    fun findChannelByNumber(number: Int): ChannelEntity? =
+        channels.value.firstOrNull { it.number == number }
+
+    fun findChannelByPrefix(digits: String): ChannelEntity? {
+        if (digits.isEmpty()) return null
+        val exact = digits.toIntOrNull()?.let { findChannelByNumber(it) }
+        if (exact != null) return exact
+        return channels.value.firstOrNull { it.number.toString().startsWith(digits) }
+    }
+
+    /**
+     * Tunes directly to a channel by entered digits.
+     * Prefers an exact channel number match; optionally falls back to a unique/first prefix match.
+     * Returns true if a channel was tuned.
+     */
+    fun tuneToChannelDigits(
+        digits: String,
+        openFullscreen: Boolean,
+        allowPrefixFallback: Boolean = false,
+    ): Boolean {
+        val clean = digits.trim()
+        val parsed = clean.toIntOrNull()
+        if (clean.isEmpty() || parsed == null) return false
+
+        val matched = findChannelByNumber(parsed)
+            ?: if (allowPrefixFallback) findChannelByPrefix(clean) else null
+
+        return if (matched != null) {
+            _selectedChannelId.value = matched.id
+            if (openFullscreen || _fullscreenRequest.value?.isLive == true) {
+                openChannelFullscreen(matched)
+            }
+            postMessage("CH ${matched.number} • ${matched.name}")
+            true
+        } else {
+            postMessage("Channel $parsed not found")
+            false
+        }
+    }
+
     fun openVodFullscreen(item: VodItemEntity, startPositionMs: Long = 0L) {
         _fullscreenRequest.value = FullscreenMediaRequest(
             streamUrl = item.streamUrl,
