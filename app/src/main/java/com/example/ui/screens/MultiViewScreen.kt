@@ -36,13 +36,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,9 +80,24 @@ fun MultiViewScreen(
     onSetAudioSlot: (Int) -> Unit,
     onAssignSlotChannel: (Int, Long?) -> Unit,
     onMaximizeChannel: (ChannelEntity) -> Unit,
+    isMediaActive: Boolean = true,
+    restoreFocusTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var pickerSlotIndex by remember { mutableStateOf<Int?>(null) }
+    var lastFocusedSlot by remember { mutableIntStateOf(0) }
+    val slotRequesters = remember { List(4) { FocusRequester() } }
+
+    var wasPickerOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(restoreFocusTrigger, pickerSlotIndex) {
+        val pickerClosed = wasPickerOpen && pickerSlotIndex == null
+        wasPickerOpen = pickerSlotIndex != null
+        if ((restoreFocusTrigger > 0 || pickerClosed) && isMediaActive && pickerSlotIndex == null) {
+            kotlinx.coroutines.delay(60)
+            runCatching { slotRequesters.getOrNull(lastFocusedSlot)?.requestFocus() }
+        }
+    }
 
     fun channelAt(idx: Int): ChannelEntity? {
         val id = slotChannelIds.getOrNull(idx) ?: return null
@@ -158,24 +176,30 @@ fun MultiViewScreen(
                         slotIndex = 0,
                         channel = channelAt(0),
                         isAudioActive = activeAudioSlot == 0,
+                        isMediaActive = isMediaActive,
+                        focusRequester = slotRequesters[0],
+                        onFocused = { lastFocusedSlot = 0 },
                         preferences = preferences,
                         okHttpClient = okHttpClient,
-                        onFocusAudio = { onSetAudioSlot(0) },
-                        onSwap = { pickerSlotIndex = 0 },
+                        onFocusAudio = { lastFocusedSlot = 0; onSetAudioSlot(0) },
+                        onSwap = { lastFocusedSlot = 0; pickerSlotIndex = 0 },
                         onClear = { onAssignSlotChannel(0, null) },
-                        onMaximize = { channelAt(0)?.let(onMaximizeChannel) },
+                        onMaximize = { lastFocusedSlot = 0; channelAt(0)?.let(onMaximizeChannel) },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     MultiViewTile(
                         slotIndex = 1,
                         channel = channelAt(1),
                         isAudioActive = activeAudioSlot == 1,
+                        isMediaActive = isMediaActive,
+                        focusRequester = slotRequesters[1],
+                        onFocused = { lastFocusedSlot = 1 },
                         preferences = preferences,
                         okHttpClient = okHttpClient,
-                        onFocusAudio = { onSetAudioSlot(1) },
-                        onSwap = { pickerSlotIndex = 1 },
+                        onFocusAudio = { lastFocusedSlot = 1; onSetAudioSlot(1) },
+                        onSwap = { lastFocusedSlot = 1; pickerSlotIndex = 1 },
                         onClear = { onAssignSlotChannel(1, null) },
-                        onMaximize = { channelAt(1)?.let(onMaximizeChannel) },
+                        onMaximize = { lastFocusedSlot = 1; channelAt(1)?.let(onMaximizeChannel) },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -190,12 +214,15 @@ fun MultiViewScreen(
                         slotIndex = 0,
                         channel = channelAt(0),
                         isAudioActive = activeAudioSlot == 0,
+                        isMediaActive = isMediaActive,
+                        focusRequester = slotRequesters[0],
+                        onFocused = { lastFocusedSlot = 0 },
                         preferences = preferences,
                         okHttpClient = okHttpClient,
-                        onFocusAudio = { onSetAudioSlot(0) },
-                        onSwap = { pickerSlotIndex = 0 },
+                        onFocusAudio = { lastFocusedSlot = 0; onSetAudioSlot(0) },
+                        onSwap = { lastFocusedSlot = 0; pickerSlotIndex = 0 },
                         onClear = { onAssignSlotChannel(0, null) },
-                        onMaximize = { channelAt(0)?.let(onMaximizeChannel) },
+                        onMaximize = { lastFocusedSlot = 0; channelAt(0)?.let(onMaximizeChannel) },
                         modifier = Modifier.weight(1.75f).fillMaxHeight(),
                     )
                     Column(
@@ -206,24 +233,30 @@ fun MultiViewScreen(
                             slotIndex = 1,
                             channel = channelAt(1),
                             isAudioActive = activeAudioSlot == 1,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[1],
+                            onFocused = { lastFocusedSlot = 1 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(1) },
-                            onSwap = { pickerSlotIndex = 1 },
+                            onFocusAudio = { lastFocusedSlot = 1; onSetAudioSlot(1) },
+                            onSwap = { lastFocusedSlot = 1; pickerSlotIndex = 1 },
                             onClear = { onAssignSlotChannel(1, null) },
-                            onMaximize = { channelAt(1)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 1; channelAt(1)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                         MultiViewTile(
                             slotIndex = 2,
                             channel = channelAt(2),
                             isAudioActive = activeAudioSlot == 2,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[2],
+                            onFocused = { lastFocusedSlot = 2 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(2) },
-                            onSwap = { pickerSlotIndex = 2 },
+                            onFocusAudio = { lastFocusedSlot = 2; onSetAudioSlot(2) },
+                            onSwap = { lastFocusedSlot = 2; pickerSlotIndex = 2 },
                             onClear = { onAssignSlotChannel(2, null) },
-                            onMaximize = { channelAt(2)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 2; channelAt(2)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                     }
@@ -243,24 +276,30 @@ fun MultiViewScreen(
                             slotIndex = 0,
                             channel = channelAt(0),
                             isAudioActive = activeAudioSlot == 0,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[0],
+                            onFocused = { lastFocusedSlot = 0 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(0) },
-                            onSwap = { pickerSlotIndex = 0 },
+                            onFocusAudio = { lastFocusedSlot = 0; onSetAudioSlot(0) },
+                            onSwap = { lastFocusedSlot = 0; pickerSlotIndex = 0 },
                             onClear = { onAssignSlotChannel(0, null) },
-                            onMaximize = { channelAt(0)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 0; channelAt(0)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         MultiViewTile(
                             slotIndex = 1,
                             channel = channelAt(1),
                             isAudioActive = activeAudioSlot == 1,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[1],
+                            onFocused = { lastFocusedSlot = 1 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(1) },
-                            onSwap = { pickerSlotIndex = 1 },
+                            onFocusAudio = { lastFocusedSlot = 1; onSetAudioSlot(1) },
+                            onSwap = { lastFocusedSlot = 1; pickerSlotIndex = 1 },
                             onClear = { onAssignSlotChannel(1, null) },
-                            onMaximize = { channelAt(1)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 1; channelAt(1)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -272,24 +311,30 @@ fun MultiViewScreen(
                             slotIndex = 2,
                             channel = channelAt(2),
                             isAudioActive = activeAudioSlot == 2,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[2],
+                            onFocused = { lastFocusedSlot = 2 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(2) },
-                            onSwap = { pickerSlotIndex = 2 },
+                            onFocusAudio = { lastFocusedSlot = 2; onSetAudioSlot(2) },
+                            onSwap = { lastFocusedSlot = 2; pickerSlotIndex = 2 },
                             onClear = { onAssignSlotChannel(2, null) },
-                            onMaximize = { channelAt(2)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 2; channelAt(2)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         MultiViewTile(
                             slotIndex = 3,
                             channel = channelAt(3),
                             isAudioActive = activeAudioSlot == 3,
+                            isMediaActive = isMediaActive,
+                            focusRequester = slotRequesters[3],
+                            onFocused = { lastFocusedSlot = 3 },
                             preferences = preferences,
                             okHttpClient = okHttpClient,
-                            onFocusAudio = { onSetAudioSlot(3) },
-                            onSwap = { pickerSlotIndex = 3 },
+                            onFocusAudio = { lastFocusedSlot = 3; onSetAudioSlot(3) },
+                            onSwap = { lastFocusedSlot = 3; pickerSlotIndex = 3 },
                             onClear = { onAssignSlotChannel(3, null) },
-                            onMaximize = { channelAt(3)?.let(onMaximizeChannel) },
+                            onMaximize = { lastFocusedSlot = 3; channelAt(3)?.let(onMaximizeChannel) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -360,6 +405,9 @@ private fun MultiViewTile(
     onClear: () -> Unit,
     onMaximize: () -> Unit,
     modifier: Modifier = Modifier,
+    isMediaActive: Boolean = true,
+    focusRequester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Box(
@@ -375,18 +423,24 @@ private fun MultiViewTile(
                 shape = shape,
                 selected = isAudioActive,
                 focusScale = 1.0f,
+                focusRequester = focusRequester,
+                onFocused = onFocused,
                 onClick = if (channel != null) onFocusAudio else onSwap,
             ),
     ) {
         if (channel != null) {
-            SenaPlayerView(
-                streamUrl = channel.streamUrl,
-                okHttpClient = okHttpClient,
-                bufferProfile = preferences.bufferProfile,
-                isMuted = !isAudioActive,
-                showMinimalError = true,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (isMediaActive) {
+                SenaPlayerView(
+                    streamUrl = channel.streamUrl,
+                    okHttpClient = okHttpClient,
+                    bufferProfile = preferences.bufferProfile,
+                    isMuted = !isAudioActive,
+                    showMinimalError = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid))
+            }
             // Top bar overlay
             Row(
                 modifier = Modifier

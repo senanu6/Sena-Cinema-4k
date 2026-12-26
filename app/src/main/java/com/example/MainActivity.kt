@@ -30,11 +30,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -126,8 +129,21 @@ private fun SenaStreamRoot(
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
-    var currentDestination by remember { mutableStateOf(SenaDestination.HOME) }
+    var currentDestinationRoute by rememberSaveable { mutableStateOf(SenaDestination.HOME.route) }
+    val currentDestination = remember(currentDestinationRoute) {
+        SenaDestination.entries.firstOrNull { it.route == currentDestinationRoute } ?: SenaDestination.HOME
+    }
+    val setDestination: (SenaDestination) -> Unit = { dest ->
+        currentDestinationRoute = dest.route
+    }
     var pendingVodDetail by remember { mutableStateOf<VodItemEntity?>(null) }
+
+    val navFocusRequesters = remember {
+        SenaDestination.entries.associateWith { FocusRequester() }
+    }
+    var restoreFocusTrigger by remember { mutableIntStateOf(0) }
+    var wasFullscreenOpen by remember { mutableStateOf(false) }
+    var wasNumberPadOpen by remember { mutableStateOf(false) }
 
     // Remote numeric channel entry state
     var typedDigits by remember { mutableStateOf("") }
@@ -185,9 +201,20 @@ private fun SenaStreamRoot(
         }
     }
 
-    // Return to Home on Back press from any secondary screen
-    BackHandler(enabled = currentDestination != SenaDestination.HOME && fullscreenReq == null && typedDigits.isEmpty()) {
-        currentDestination = SenaDestination.HOME
+    // Trigger focus restoration to the last-selected item whenever Fullscreen or Number Pad closes
+    LaunchedEffect(fullscreenReq, showNumberPadDialog) {
+        val fullscreenClosed = wasFullscreenOpen && fullscreenReq == null
+        val numberPadClosed = wasNumberPadOpen && !showNumberPadDialog
+        wasFullscreenOpen = fullscreenReq != null
+        wasNumberPadOpen = showNumberPadDialog
+        if ((fullscreenClosed || numberPadClosed) && fullscreenReq == null && !showNumberPadDialog) {
+            restoreFocusTrigger++
+        }
+    }
+
+    // Keep user on their current screen on Back press; move cursor to the active nav tab instead of jumping to Home
+    BackHandler(enabled = currentDestination != SenaDestination.HOME && fullscreenReq == null && typedDigits.isEmpty() && !showNumberPadDialog) {
+        runCatching { navFocusRequesters[currentDestination]?.requestFocus() }
     }
 
     LaunchedEffect(statusMessage) {
@@ -253,6 +280,168 @@ private fun SenaStreamRoot(
             },
     ) {
         val activeFullscreen = fullscreenReq
+        val isMediaActive = activeFullscreen == null
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideScreen = maxWidth >= 600.dp
+
+            val openVodAndNavigate: (VodItemEntity) -> Unit = { item ->
+                pendingVodDetail = item
+                setDestination(if (item.type == "SERIES") SenaDestination.SERIES else SenaDestination.MOVIES)
+            }
+
+            val contentBlock: @Composable (Modifier) -> Unit = { slotModifier ->
+                when (currentDestination) {
+                    SenaDestination.HOME -> HomeScreen(
+                        activePlaylist = activePlaylist,
+                        channels = channels,
+                        epgByChannel = epgByChannel,
+                        movies = movies,
+                        series = series,
+                        watchHistory = watchHistory,
+                        isWideScreen = isWideScreen,
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        onNavigate = setDestination,
+                        onWatchChannel = { viewModel.openChannelFullscreen(it) },
+                        onResumeHistory = { viewModel.resumeHistory(it) },
+                        onOpenVod = openVodAndNavigate,
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.LIVE -> LiveTvScreen(
+                        channels = channels,
+                        epgByChannel = epgByChannel,
+                        selectedChannelId = selectedChannelId,
+                        preferences = preferences,
+                        okHttpClient = okHttpClient,
+                        isWideScreen = isWideScreen,
+                        isMediaActive = isMediaActive,
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        onSelectChannel = { viewModel.selectChannel(it) },
+                        onOpenFullscreen = { viewModel.openChannelFullscreen(it) },
+                        onToggleFavorite = { viewModel.toggleChannelFavorite(it) },
+                        onZapPreview = { delta -> viewModel.selectAdjacentChannel(delta) },
+                        onOpenNumberPad = {
+                            typedDigits = ""
+                            showNumberPadDialog = true
+                        },
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.GUIDE -> EpgGuideScreen(
+                        channels = channels,
+                        epgByChannel = epgByChannel,
+                        reminders = reminders,
+                        preferences = preferences,
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        onWatchChannel = { viewModel.openChannelFullscreen(it) },
+                        onToggleReminder = { p, c -> viewModel.toggleReminder(p, c) },
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.MULTIVIEW -> MultiViewScreen(
+                        channels = channels,
+                        layout = multiViewLayout,
+                        slotChannelIds = multiViewSlots,
+                        activeAudioSlot = activeAudioSlot,
+                        preferences = preferences,
+                        okHttpClient = okHttpClient,
+                        isMediaActive = isMediaActive,
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        onChangeLayout = { viewModel.setMultiViewLayout(it) },
+                        onSetAudioSlot = { viewModel.setActiveAudioSlot(it) },
+                        onAssignSlotChannel = { idx, chId -> viewModel.setMultiViewSlotChannel(idx, chId) },
+                        onMaximizeChannel = { viewModel.openChannelFullscreen(it) },
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.MOVIES -> VodCatalogScreen(
+                        title = "Movies On Demand",
+                        items = movies,
+                        observeEpisodes = { viewModel.observeEpisodes(it) },
+                        onPlayMovie = { viewModel.openVodFullscreen(it) },
+                        onPlayEpisode = { s, e -> viewModel.openEpisodeFullscreen(s, e) },
+                        onToggleFavorite = { viewModel.toggleVodFavorite(it) },
+                        initialSelectedItem = pendingVodDetail?.takeIf { it.type == "MOVIE" },
+                        onClearInitialSelection = { pendingVodDetail = null },
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.SERIES -> VodCatalogScreen(
+                        title = "Series & Shows",
+                        items = series,
+                        observeEpisodes = { viewModel.observeEpisodes(it) },
+                        onPlayMovie = { viewModel.openVodFullscreen(it) },
+                        onPlayEpisode = { s, e -> viewModel.openEpisodeFullscreen(s, e) },
+                        onToggleFavorite = { viewModel.toggleVodFavorite(it) },
+                        initialSelectedItem = pendingVodDetail?.takeIf { it.type == "SERIES" },
+                        onClearInitialSelection = { pendingVodDetail = null },
+                        restoreFocusTrigger = restoreFocusTrigger,
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.SEARCH -> SearchScreen(
+                        query = searchQuery,
+                        channels = searchChannels,
+                        epgMatches = searchEpg,
+                        vodMatches = searchVod,
+                        allChannels = channels,
+                        preferences = preferences,
+                        onQueryChange = { viewModel.updateSearchQuery(it) },
+                        onWatchChannel = { viewModel.openChannelFullscreen(it) },
+                        onOpenVod = openVodAndNavigate,
+                        modifier = slotModifier,
+                    )
+
+                    SenaDestination.SETTINGS -> SettingsScreen(
+                        playlists = playlists,
+                        preferences = preferences,
+                        isBusy = isBusy,
+                        onAddM3uUrl = { n, u, e, ua -> viewModel.addM3uPlaylist(n, u, e, ua) },
+                        onAddXtream = { n, s, u, p, ua -> viewModel.addXtreamAccount(n, s, u, p, ua) },
+                        onImportLocalM3u = { uri, n -> viewModel.importLocalM3u(uri, n) },
+                        onSyncEpgUrl = { viewModel.syncEpgUrl(it) },
+                        onRefreshPlaylist = { viewModel.refreshPlaylist(it) },
+                        onActivatePlaylist = { viewModel.activatePlaylist(it) },
+                        onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                        onReloadDemo = { viewModel.reloadPublicDemo() },
+                        onSetAspectMode = { viewModel.setAspectMode(it) },
+                        onSetBufferProfile = { viewModel.setBufferProfile(it) },
+                        onSetHardwareDecoding = { viewModel.setHardwareDecoding(it) },
+                        onSetAutoPlayNext = { viewModel.setAutoPlayNext(it) },
+                        onSetClock24Hour = { viewModel.setClock24Hour(it) },
+                        onSetShowDiagnosticsDefault = { viewModel.setShowDiagnosticsDefault(it) },
+                        onSetParentalPin = { viewModel.setParentalPin(it) },
+                        onToggleParental = { viewModel.toggleParentalEnabled(it) },
+                        modifier = slotModifier,
+                    )
+                }
+            }
+
+            if (isWideScreen) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    SenaSideNavRail(
+                        current = currentDestination,
+                        activePlaylistName = activePlaylist?.name ?: "Public Demo",
+                        onSelect = setDestination,
+                        itemFocusRequesters = navFocusRequesters,
+                    )
+                    contentBlock(Modifier.weight(1f))
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    contentBlock(Modifier.weight(1f))
+                    SenaCompactBottomBar(
+                        current = currentDestination,
+                        onSelect = setDestination,
+                        itemFocusRequesters = navFocusRequesters,
+                    )
+                }
+            }
+        }
+
+        // Overlay Fullscreen Player above the mounted shell so scroll, tab, and item focus remain intact
         if (activeFullscreen != null) {
             FullscreenPlayerScreen(
                 request = activeFullscreen,
@@ -269,155 +458,6 @@ private fun SenaStreamRoot(
                     showNumberPadDialog = true
                 },
             )
-        } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isWideScreen = maxWidth >= 600.dp
-
-                val openVodAndNavigate: (VodItemEntity) -> Unit = { item ->
-                    pendingVodDetail = item
-                    currentDestination = if (item.type == "SERIES") SenaDestination.SERIES else SenaDestination.MOVIES
-                }
-
-                val contentBlock: @Composable (Modifier) -> Unit = { slotModifier ->
-                    when (currentDestination) {
-                        SenaDestination.HOME -> HomeScreen(
-                            activePlaylist = activePlaylist,
-                            channels = channels,
-                            epgByChannel = epgByChannel,
-                            movies = movies,
-                            series = series,
-                            watchHistory = watchHistory,
-                            isWideScreen = isWideScreen,
-                            onNavigate = { currentDestination = it },
-                            onWatchChannel = { viewModel.openChannelFullscreen(it) },
-                            onResumeHistory = { viewModel.resumeHistory(it) },
-                            onOpenVod = openVodAndNavigate,
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.LIVE -> LiveTvScreen(
-                            channels = channels,
-                            epgByChannel = epgByChannel,
-                            selectedChannelId = selectedChannelId,
-                            preferences = preferences,
-                            okHttpClient = okHttpClient,
-                            isWideScreen = isWideScreen,
-                            onSelectChannel = { viewModel.selectChannel(it) },
-                            onOpenFullscreen = { viewModel.openChannelFullscreen(it) },
-                            onToggleFavorite = { viewModel.toggleChannelFavorite(it) },
-                            onZapPreview = { delta -> viewModel.selectAdjacentChannel(delta) },
-                            onOpenNumberPad = {
-                                typedDigits = ""
-                                showNumberPadDialog = true
-                            },
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.GUIDE -> EpgGuideScreen(
-                            channels = channels,
-                            epgByChannel = epgByChannel,
-                            reminders = reminders,
-                            preferences = preferences,
-                            onWatchChannel = { viewModel.openChannelFullscreen(it) },
-                            onToggleReminder = { p, c -> viewModel.toggleReminder(p, c) },
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.MULTIVIEW -> MultiViewScreen(
-                            channels = channels,
-                            layout = multiViewLayout,
-                            slotChannelIds = multiViewSlots,
-                            activeAudioSlot = activeAudioSlot,
-                            preferences = preferences,
-                            okHttpClient = okHttpClient,
-                            onChangeLayout = { viewModel.setMultiViewLayout(it) },
-                            onSetAudioSlot = { viewModel.setActiveAudioSlot(it) },
-                            onAssignSlotChannel = { idx, chId -> viewModel.setMultiViewSlotChannel(idx, chId) },
-                            onMaximizeChannel = { viewModel.openChannelFullscreen(it) },
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.MOVIES -> VodCatalogScreen(
-                            title = "Movies On Demand",
-                            items = movies,
-                            observeEpisodes = { viewModel.observeEpisodes(it) },
-                            onPlayMovie = { viewModel.openVodFullscreen(it) },
-                            onPlayEpisode = { s, e -> viewModel.openEpisodeFullscreen(s, e) },
-                            onToggleFavorite = { viewModel.toggleVodFavorite(it) },
-                            initialSelectedItem = pendingVodDetail?.takeIf { it.type == "MOVIE" },
-                            onClearInitialSelection = { pendingVodDetail = null },
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.SERIES -> VodCatalogScreen(
-                            title = "Series & Shows",
-                            items = series,
-                            observeEpisodes = { viewModel.observeEpisodes(it) },
-                            onPlayMovie = { viewModel.openVodFullscreen(it) },
-                            onPlayEpisode = { s, e -> viewModel.openEpisodeFullscreen(s, e) },
-                            onToggleFavorite = { viewModel.toggleVodFavorite(it) },
-                            initialSelectedItem = pendingVodDetail?.takeIf { it.type == "SERIES" },
-                            onClearInitialSelection = { pendingVodDetail = null },
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.SEARCH -> SearchScreen(
-                            query = searchQuery,
-                            channels = searchChannels,
-                            epgMatches = searchEpg,
-                            vodMatches = searchVod,
-                            allChannels = channels,
-                            preferences = preferences,
-                            onQueryChange = { viewModel.updateSearchQuery(it) },
-                            onWatchChannel = { viewModel.openChannelFullscreen(it) },
-                            onOpenVod = openVodAndNavigate,
-                            modifier = slotModifier,
-                        )
-
-                        SenaDestination.SETTINGS -> SettingsScreen(
-                            playlists = playlists,
-                            preferences = preferences,
-                            isBusy = isBusy,
-                            onAddM3uUrl = { n, u, e, ua -> viewModel.addM3uPlaylist(n, u, e, ua) },
-                            onAddXtream = { n, s, u, p, ua -> viewModel.addXtreamAccount(n, s, u, p, ua) },
-                            onImportLocalM3u = { uri, n -> viewModel.importLocalM3u(uri, n) },
-                            onSyncEpgUrl = { viewModel.syncEpgUrl(it) },
-                            onRefreshPlaylist = { viewModel.refreshPlaylist(it) },
-                            onActivatePlaylist = { viewModel.activatePlaylist(it) },
-                            onDeletePlaylist = { viewModel.deletePlaylist(it) },
-                            onReloadDemo = { viewModel.reloadPublicDemo() },
-                            onSetAspectMode = { viewModel.setAspectMode(it) },
-                            onSetBufferProfile = { viewModel.setBufferProfile(it) },
-                            onSetHardwareDecoding = { viewModel.setHardwareDecoding(it) },
-                            onSetAutoPlayNext = { viewModel.setAutoPlayNext(it) },
-                            onSetClock24Hour = { viewModel.setClock24Hour(it) },
-                            onSetShowDiagnosticsDefault = { viewModel.setShowDiagnosticsDefault(it) },
-                            onSetParentalPin = { viewModel.setParentalPin(it) },
-                            onToggleParental = { viewModel.toggleParentalEnabled(it) },
-                            modifier = slotModifier,
-                        )
-                    }
-                }
-
-                if (isWideScreen) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        SenaSideNavRail(
-                            current = currentDestination,
-                            activePlaylistName = activePlaylist?.name ?: "Public Demo",
-                            onSelect = { currentDestination = it },
-                        )
-                        contentBlock(Modifier.weight(1f))
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        contentBlock(Modifier.weight(1f))
-                        SenaCompactBottomBar(
-                            current = currentDestination,
-                            onSelect = { currentDestination = it },
-                        )
-                    }
-                }
-            }
         }
 
         // Floating Channel Number OSD (for direct remote 0–9 entry)

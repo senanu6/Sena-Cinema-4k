@@ -18,6 +18,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -44,6 +45,8 @@ fun Modifier.tvFocusable(
     borderWidth: Dp = 2.dp,
     focusColor: Color = ElectricCyan,
     idleBorderColor: Color = ObsidianBorder.copy(alpha = 0.6f),
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
@@ -71,7 +74,19 @@ fun Modifier.tvFocusable(
         )
         .clip(shape)
         .border(width = activeWidth, color = activeBorder, shape = shape)
-        .onFocusChanged { isFocused = it.isFocused }
+        .then(
+            if (focusRequester != null) {
+                Modifier.focusRequester(focusRequester)
+            } else {
+                Modifier
+            }
+        )
+        .onFocusChanged {
+            isFocused = it.isFocused
+            if (it.isFocused) {
+                onFocused?.invoke()
+            }
+        }
         .onKeyEvent { event ->
             if (event.type == KeyEventType.KeyUp &&
                 (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)

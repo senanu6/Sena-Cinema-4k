@@ -38,14 +38,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -91,15 +96,23 @@ fun LiveTvScreen(
     onToggleFavorite: (ChannelEntity) -> Unit,
     onZapPreview: (Int) -> Unit,
     onOpenNumberPad: () -> Unit,
+    isMediaActive: Boolean = true,
+    restoreFocusTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val categories = remember(channels) {
         val dynamic = channels.map { it.groupTitle }.distinct().sorted()
         listOf("All", "Favorites", "Recent") + dynamic
     }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
     var previewMuted by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(StreamDiagnostics()) }
+    val channelListState = rememberLazyListState()
+    val channelFocusRequesters = remember { mutableStateMapOf<Long, FocusRequester>() }
+    var lastFocusedChannelId by remember { mutableStateOf<Long?>(null) }
+
+    fun requesterForChannel(id: Long): FocusRequester =
+        channelFocusRequesters.getOrPut(id) { FocusRequester() }
 
     val filteredChannels = remember(channels, selectedCategory) {
         when (selectedCategory) {
@@ -112,6 +125,20 @@ fun LiveTvScreen(
 
     val activeChannel = remember(channels, filteredChannels, selectedChannelId) {
         channels.firstOrNull { it.id == selectedChannelId } ?: filteredChannels.firstOrNull()
+    }
+
+    LaunchedEffect(restoreFocusTrigger) {
+        if (restoreFocusTrigger > 0 && isMediaActive) {
+            val targetId = selectedChannelId ?: lastFocusedChannelId ?: activeChannel?.id
+            if (targetId != null) {
+                val targetIndex = filteredChannels.indexOfFirst { it.id == targetId }
+                if (targetIndex >= 0) {
+                    runCatching { channelListState.animateScrollToItem(targetIndex) }
+                }
+                kotlinx.coroutines.delay(60)
+                runCatching { channelFocusRequesters[targetId]?.requestFocus() }
+            }
+        }
     }
 
     Column(
@@ -187,6 +214,7 @@ fun LiveTvScreen(
 
                 // Pane 2: Channel List
                 LazyColumn(
+                    state = channelListState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -199,7 +227,10 @@ fun LiveTvScreen(
                             channel = ch,
                             nowProgram = nowProg,
                             isSelected = activeChannel?.id == ch.id,
+                            focusRequester = requesterForChannel(ch.id),
+                            onFocused = { lastFocusedChannelId = ch.id },
                             onSelect = {
+                                lastFocusedChannelId = ch.id
                                 if (activeChannel?.id == ch.id) {
                                     onOpenFullscreen(ch)
                                 } else {
@@ -227,6 +258,7 @@ fun LiveTvScreen(
                             preferences = preferences,
                             okHttpClient = okHttpClient,
                             isMuted = previewMuted,
+                            isMediaActive = isMediaActive,
                             diagnostics = diagnostics,
                             onToggleMute = { previewMuted = !previewMuted },
                             onDiagnostics = { diagnostics = it },
@@ -247,15 +279,19 @@ fun LiveTvScreen(
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f),
                     ) {
-                        SenaPlayerView(
-                            streamUrl = activeChannel.streamUrl,
-                            okHttpClient = okHttpClient,
-                            bufferProfile = preferences.bufferProfile,
-                            aspectMode = preferences.defaultAspectMode,
-                            isMuted = previewMuted,
-                            onDiagnosticsUpdate = { diagnostics = it },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        if (isMediaActive) {
+                            SenaPlayerView(
+                                streamUrl = activeChannel.streamUrl,
+                                okHttpClient = okHttpClient,
+                                bufferProfile = preferences.bufferProfile,
+                                aspectMode = preferences.defaultAspectMode,
+                                isMuted = previewMuted,
+                                onDiagnosticsUpdate = { diagnostics = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid))
+                        }
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -353,6 +389,7 @@ fun LiveTvScreen(
                 }
 
                 LazyColumn(
+                    state = channelListState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -363,7 +400,12 @@ fun LiveTvScreen(
                             channel = ch,
                             nowProgram = nowProg,
                             isSelected = activeChannel?.id == ch.id,
-                            onSelect = { onSelectChannel(ch.id) },
+                            focusRequester = requesterForChannel(ch.id),
+                            onFocused = { lastFocusedChannelId = ch.id },
+                            onSelect = {
+                                lastFocusedChannelId = ch.id
+                                onSelectChannel(ch.id)
+                            },
                             onToggleFavorite = { onToggleFavorite(ch) },
                         )
                     }
@@ -380,6 +422,7 @@ private fun PreviewPaneContent(
     preferences: PlayerPreferences,
     okHttpClient: OkHttpClient,
     isMuted: Boolean,
+    isMediaActive: Boolean,
     diagnostics: StreamDiagnostics,
     onToggleMute: () -> Unit,
     onDiagnostics: (StreamDiagnostics) -> Unit,
@@ -399,15 +442,19 @@ private fun PreviewPaneContent(
             .clip(RoundedCornerShape(14.dp))
             .border(1.5.dp, ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
     ) {
-        SenaPlayerView(
-            streamUrl = channel.streamUrl,
-            okHttpClient = okHttpClient,
-            bufferProfile = preferences.bufferProfile,
-            aspectMode = preferences.defaultAspectMode,
-            isMuted = isMuted,
-            onDiagnosticsUpdate = onDiagnostics,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (isMediaActive) {
+            SenaPlayerView(
+                streamUrl = channel.streamUrl,
+                okHttpClient = okHttpClient,
+                bufferProfile = preferences.bufferProfile,
+                aspectMode = preferences.defaultAspectMode,
+                isMuted = isMuted,
+                onDiagnosticsUpdate = onDiagnostics,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid))
+        }
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -612,6 +659,8 @@ private fun ChannelRowCard(
     isSelected: Boolean,
     onSelect: () -> Unit,
     onToggleFavorite: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     val now = System.currentTimeMillis()
     val progress = if (nowProgram != null && nowProgram.endEpochMs > nowProgram.startEpochMs) {
@@ -625,6 +674,8 @@ private fun ChannelRowCard(
                 shape = RoundedCornerShape(12.dp),
                 selected = isSelected,
                 focusScale = 1.015f,
+                focusRequester = focusRequester,
+                onFocused = onFocused,
                 onClick = onSelect,
             )
             .background(

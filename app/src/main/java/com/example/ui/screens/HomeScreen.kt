@@ -40,9 +40,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,10 +98,24 @@ fun HomeScreen(
     onWatchChannel: (ChannelEntity) -> Unit,
     onResumeHistory: (WatchHistoryEntity) -> Unit,
     onOpenVod: (VodItemEntity) -> Unit,
+    restoreFocusTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val featuredChannel = channels.firstOrNull { it.resolutionBadge == "4K" } ?: channels.firstOrNull()
     val liveFavorites = channels.filter { it.isFavorite }.ifEmpty { channels.take(6) }
+    val itemFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    var lastSelectedKey by remember { mutableStateOf<String?>(null) }
+
+    fun requesterFor(key: String): FocusRequester =
+        itemFocusRequesters.getOrPut(key) { FocusRequester() }
+
+    LaunchedEffect(restoreFocusTrigger) {
+        if (restoreFocusTrigger > 0) {
+            val targetKey = lastSelectedKey ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(50)
+            runCatching { itemFocusRequesters[targetKey]?.requestFocus() }
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -226,7 +249,10 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Button(
-                            onClick = { featuredChannel?.let(onWatchChannel) },
+                            onClick = {
+                                lastSelectedKey = "hero_watch"
+                                featuredChannel?.let(onWatchChannel)
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElectricCyan,
                                 contentColor = TextOnCyan,
@@ -234,6 +260,8 @@ fun HomeScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .focusRequester(requesterFor("hero_watch"))
+                                .onFocusChanged { if (it.isFocused) lastSelectedKey = "hero_watch" }
                                 .testTag("hero_watch_button"),
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -241,10 +269,15 @@ fun HomeScreen(
                             Text("Watch Live", style = MaterialTheme.typography.labelLarge)
                         }
                         OutlinedButton(
-                            onClick = { onNavigate(SenaDestination.MULTIVIEW) },
+                            onClick = {
+                                lastSelectedKey = "hero_multiview"
+                                onNavigate(SenaDestination.MULTIVIEW)
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .focusRequester(requesterFor("hero_multiview"))
+                                .onFocusChanged { if (it.isFocused) lastSelectedKey = "hero_multiview" }
                                 .testTag("hero_multiview_button"),
                         ) {
                             Icon(
@@ -345,12 +378,18 @@ fun HomeScreen(
                         val progress = if (entry.durationMs > 0L) {
                             (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
                         } else 0.2f
+                        val cardKey = "history_${entry.contentKey}"
                         Column(
                             modifier = Modifier
                                 .width(220.dp)
                                 .tvFocusable(
                                     shape = RoundedCornerShape(14.dp),
-                                    onClick = { onResumeHistory(entry) },
+                                    focusRequester = requesterFor(cardKey),
+                                    onFocused = { lastSelectedKey = cardKey },
+                                    onClick = {
+                                        lastSelectedKey = cardKey
+                                        onResumeHistory(entry)
+                                    },
                                 )
                                 .background(ObsidianCard, RoundedCornerShape(14.dp)),
                         ) {
@@ -435,12 +474,18 @@ fun HomeScreen(
                             ((now - curr.startEpochMs).toFloat() / (curr.endEpochMs - curr.startEpochMs).toFloat()).coerceIn(0.05f, 1f)
                         } else 0.4f
 
+                        val chKey = "fav_ch_${ch.id}"
                         Column(
                             modifier = Modifier
                                 .width(235.dp)
                                 .tvFocusable(
                                     shape = RoundedCornerShape(14.dp),
-                                    onClick = { onWatchChannel(ch) },
+                                    focusRequester = requesterFor(chKey),
+                                    onFocused = { lastSelectedKey = chKey },
+                                    onClick = {
+                                        lastSelectedKey = chKey
+                                        onWatchChannel(ch)
+                                    },
                                 )
                                 .background(ObsidianCard, RoundedCornerShape(14.dp))
                                 .padding(12.dp),
@@ -501,7 +546,16 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(movies, key = { it.id }) { movie ->
-                        VodPosterCard(item = movie, onClick = { onOpenVod(movie) })
+                        val mKey = "movie_${movie.id}"
+                        VodPosterCard(
+                            item = movie,
+                            focusRequester = requesterFor(mKey),
+                            onFocused = { lastSelectedKey = mKey },
+                            onClick = {
+                                lastSelectedKey = mKey
+                                onOpenVod(movie)
+                            },
+                        )
                     }
                 }
             }
@@ -521,7 +575,16 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(series, key = { it.id }) { show ->
-                        VodPosterCard(item = show, onClick = { onOpenVod(show) })
+                        val sKey = "series_${show.id}"
+                        VodPosterCard(
+                            item = show,
+                            focusRequester = requesterFor(sKey),
+                            onFocused = { lastSelectedKey = sKey },
+                            onClick = {
+                                lastSelectedKey = sKey
+                                onOpenVod(show)
+                            },
+                        )
                     }
                 }
             }
@@ -634,12 +697,16 @@ fun VodPosterCard(
     item: VodItemEntity,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
             .width(142.dp)
             .tvFocusable(
                 shape = RoundedCornerShape(14.dp),
+                focusRequester = focusRequester,
+                onFocused = onFocused,
                 onClick = onClick,
             )
             .background(ObsidianCard, RoundedCornerShape(14.dp)),

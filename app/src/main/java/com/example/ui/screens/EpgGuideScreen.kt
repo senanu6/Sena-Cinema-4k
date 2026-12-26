@@ -35,12 +35,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +79,7 @@ fun EpgGuideScreen(
     preferences: PlayerPreferences,
     onWatchChannel: (ChannelEntity) -> Unit,
     onToggleReminder: (EpgProgramEntity, ChannelEntity) -> Unit,
+    restoreFocusTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val nowMs = System.currentTimeMillis()
@@ -93,7 +97,16 @@ fun EpgGuideScreen(
         mutableStateOf(if (ch != null && prog != null) ch to prog else null)
     }
 
+    val progRequesters = remember { mutableStateMapOf<Long, FocusRequester>() }
     val reminderIds = remember(reminders) { reminders.map { it.programId }.toSet() }
+
+    LaunchedEffect(restoreFocusTrigger) {
+        if (restoreFocusTrigger > 0) {
+            val targetProgId = selectedPair?.second?.id ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
+            runCatching { progRequesters[targetProgId]?.requestFocus() }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -319,6 +332,8 @@ fun EpgGuideScreen(
                                                     selected = isSelected,
                                                     focusScale = 1.01f,
                                                     idleBorderColor = if (isNow) ElectricCyan.copy(alpha = 0.4f) else ObsidianBorder,
+                                                    focusRequester = progRequesters.getOrPut(prog.id) { FocusRequester() },
+                                                    onFocused = { selectedPair = ch to prog },
                                                     onClick = { selectedPair = ch to prog },
                                                 )
                                                 .background(

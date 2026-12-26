@@ -39,15 +39,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -83,14 +87,25 @@ fun VodCatalogScreen(
     onToggleFavorite: (VodItemEntity) -> Unit,
     initialSelectedItem: VodItemEntity? = null,
     onClearInitialSelection: () -> Unit = {},
+    restoreFocusTrigger: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val categories = remember(items) {
         listOf("All", "Watchlist") + items.map { it.category }.distinct().sorted()
     }
-    var selectedCategory by remember { mutableStateOf("All") }
-    var sortBy by remember { mutableStateOf("Rating") }
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
+    var sortBy by rememberSaveable { mutableStateOf("Rating") }
     var detailItem by remember(initialSelectedItem) { mutableStateOf(initialSelectedItem) }
+    var lastSelectedVodId by remember { mutableStateOf<Long?>(initialSelectedItem?.id) }
+    val posterRequesters = remember { mutableStateMapOf<Long, FocusRequester>() }
+
+    LaunchedEffect(restoreFocusTrigger, detailItem) {
+        if (detailItem == null) {
+            val targetId = lastSelectedVodId ?: return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
+            runCatching { posterRequesters[targetId]?.requestFocus() }
+        }
+    }
 
     val filtered = remember(items, selectedCategory, sortBy) {
         val base = when (selectedCategory) {
@@ -181,7 +196,12 @@ fun VodCatalogScreen(
             items(filtered, key = { it.id }) { item ->
                 VodPosterCard(
                     item = item,
-                    onClick = { detailItem = item },
+                    focusRequester = posterRequesters.getOrPut(item.id) { FocusRequester() },
+                    onFocused = { lastSelectedVodId = item.id },
+                    onClick = {
+                        lastSelectedVodId = item.id
+                        detailItem = item
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

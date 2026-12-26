@@ -174,6 +174,7 @@ class SenaStreamViewModel(
     }
 
     fun openChannelFullscreen(channel: ChannelEntity) {
+        _selectedChannelId.value = channel.id
         viewModelScope.launch { repository.markChannelWatched(channel.id) }
         val nowProg = findCurrentProgram(channel.epgChannelId)
         _fullscreenRequest.value = FullscreenMediaRequest(

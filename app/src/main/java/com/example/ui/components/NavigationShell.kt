@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,6 +84,7 @@ fun SenaSideNavRail(
     current: SenaDestination,
     activePlaylistName: String,
     onSelect: (SenaDestination) -> Unit,
+    itemFocusRequesters: Map<SenaDestination, FocusRequester> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -162,6 +164,7 @@ fun SenaSideNavRail(
                         selected = selected,
                         focusScale = 1.02f,
                         idleBorderColor = if (selected) ElectricCyan.copy(alpha = 0.45f) else Color.Transparent,
+                        focusRequester = itemFocusRequesters[dest],
                         onClick = { onSelect(dest) },
                     )
                     .background(
@@ -211,6 +214,7 @@ fun SenaSideNavRail(
 fun SenaCompactBottomBar(
     current: SenaDestination,
     onSelect: (SenaDestination) -> Unit,
+    itemFocusRequesters: Map<SenaDestination, FocusRequester> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -235,6 +239,7 @@ fun SenaCompactBottomBar(
                         selected = selected,
                         focusScale = 1.0f,
                         idleBorderColor = Color.Transparent,
+                        focusRequester = itemFocusRequesters[dest],
                         onClick = { onSelect(dest) },
                     )
                     .background(
