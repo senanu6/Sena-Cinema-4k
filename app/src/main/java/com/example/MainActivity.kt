@@ -197,7 +197,7 @@ private fun SenaStreamRoot(
     // Auto-tune countdown when entering digits via remote (skipped while modal keypad is open)
     LaunchedEffect(typedDigits, showNumberPadDialog) {
         if (typedDigits.isNotEmpty() && !showNumberPadDialog) {
-            val totalMs = 1_800L
+            val totalMs = 2_200L
             val stepMs = 60L
             var elapsed = 0L
             osdProgress = 1f
@@ -279,7 +279,7 @@ private fun SenaStreamRoot(
                 // Numeric key entry on TV remote or keyboard
                 val digit = keyToDigit(event.key)
                 if (digit != null && (showNumberPadDialog || allowRemoteDigitJump)) {
-                    if (typedDigits.length < 4) {
+                    if (typedDigits.length < MAX_CHANNEL_DIGITS) {
                         typedDigits += digit
                     } else {
                         typedDigits = digit
@@ -602,7 +602,7 @@ private fun SenaStreamRoot(
                 exactMatch = exactChannelMatch,
                 prefixMatch = prefixChannelMatch,
                 onDigit = { digit ->
-                    typedDigits = if (typedDigits.length < 4) typedDigits + digit else digit
+                    typedDigits = if (typedDigits.length < MAX_CHANNEL_DIGITS) typedDigits + digit else digit
                 },
                 onBackspace = { typedDigits = typedDigits.dropLast(1) },
                 onClear = { typedDigits = "" },
@@ -646,6 +646,8 @@ private fun SenaStreamRoot(
         }
     }
 }
+
+private const val MAX_CHANNEL_DIGITS = 6
 
 private fun keyToDigit(key: Key): String? = when (key) {
     Key.Zero, Key.NumPad0 -> "0"

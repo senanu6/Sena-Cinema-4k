@@ -81,7 +81,7 @@ fun ChannelNumberOsd(
         val displayChannel = exactMatch ?: prefixMatch
         Column(
             modifier = Modifier
-                .width(248.dp)
+                .width(268.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xE80A0F1A))
                 .border(1.5.dp, ElectricCyan.copy(alpha = 0.78f), RoundedCornerShape(16.dp))
@@ -110,14 +110,15 @@ fun ChannelNumberOsd(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val padded = digits.padEnd(3, '_')
+                val padded = digits.padEnd(6, '_')
                 Text(
                     text = padded.toCharArray().joinToString(" "),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 32.sp,
+                    fontSize = 26.sp,
                     color = if (exactMatch != null) TextPrimary else ElectricCyan,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
                 )
             }
 
@@ -288,12 +289,15 @@ fun ChannelNumberPadDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (digits.isEmpty()) "— — —" else digits.toCharArray().joinToString(" "),
+                        text = if (digits.isEmpty()) "— — — — — —" else digits.toCharArray().joinToString(" "),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 30.sp,
+                        fontSize = 24.sp,
                         color = if (digits.isEmpty()) TextSecondary.copy(alpha = 0.45f) else ElectricCyan,
-                        letterSpacing = 2.sp,
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     if (digits.isNotEmpty()) {
                         Box(
@@ -318,7 +322,7 @@ fun ChannelNumberPadDialog(
                 }
                 Text(
                     text = when {
-                        digits.isEmpty() -> "Use digits below or remote 0–9 keys"
+                        digits.isEmpty() -> "Up to 6 digits via keypad or remote 0–9"
                         exactMatch != null -> "CH ${exactMatch.number} • ${exactMatch.name}"
                         previewChannel != null -> "Nearest: CH ${previewChannel.number} • ${previewChannel.name}"
                         else -> "No channel matches \"$digits\""
